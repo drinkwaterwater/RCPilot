@@ -1,0 +1,8 @@
+services:
+  qdrant:                                             # 向量数据库服务
+    container_name: qdrant
+    image: qdrant/qdrant:latest
+    ports:
+      - "26333:6333"                                  # 宿主机 26333 → 容器 6333（HTTP REST）
+    volumes:
+      - ./data/qdrant_data:/qdrant/storage            # 向量数据持久化到本地
