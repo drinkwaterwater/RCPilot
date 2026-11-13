@@ -1,5 +1,7 @@
 langchain-core
 langchain-openai
 langgraph
+modelscope
 pyyaml
 qdrant-client
+sentence-transformers
