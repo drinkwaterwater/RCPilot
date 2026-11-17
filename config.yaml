@@ -1,0 +1,26 @@
+base:
+  log:
+    level: INFO                                       # 日志级别（DEBUG/INFO/WARNING/ERROR）
+    file: data/logs/rcpilot.log                       # 日志文件路径
+    max_bytes: 2000000                                # 单个日志文件上限（字节），超出后滚动
+    backup_count: 5                                   # 保留的历史日志文件数
+  database:
+    qdrant:
+      url: http://localhost:26333                     # Qdrant 服务地址
+
+agent:
+  llm:
+    - model: qwen3.8-flash                            # 模型（列表第一个为默认缺省模型）
+      base_url: https://dashscope.aliyuncs.com/compatible-mode/v1    # OpenAI 兼容端点
+      api_key_env: API_KEY                            # 读取 API KEY 的环境变量名
+  local_model:
+    model_dir: data/models                            # 本地模型根目录，优先从本地加载，缺失则从魔塔社区下载
+    embedding_model: BAAI/bge-large-zh-v1.5           # 启动时加载的本地嵌入模型（魔塔社区模型 id）
+  context:
+    messages:
+      max_recent_chars: 80000                         # 近期对话窗口字符上限，超出即触发早期消息压缩
+    memory:
+      experience_collection: rcpilot_unstructured_memory   # 非结构化经验记忆的向量 collection 名
+      similarity_merge_threshold: 0.9                 # 保存时相似度去重合并阈值（0-1）
+      unstructured_search_top_k: 3                    # 组装上下文时非结构化记忆检索返回条数上限
+      unstructured_search_min_score: 0.7              # 检索命中的最低相似度（0-1），低于此值不注入上下文
