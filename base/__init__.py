@@ -1,4 +1,4 @@
-"""base — 基础工具模块：配置、日志、数据库。导入本包即完成三大全局单例的初始化。"""
+"""base — 基础工具模块：配置、日志、数据库。导入本包即完成全局单例的初始化。"""
 from __future__ import annotations
 
 from typing import Any
@@ -9,7 +9,7 @@ from base import log as log
 
 
 def _bootstrap() -> None:
-    """按依赖顺序初始化 base 层全局单例：配置 → 日志 → 数据库。
+    """按依赖顺序初始化 base 层全局单例。
 
     各初始化函数均幂等，重复导入本包不会重复建连或重复配置日志。
     """
