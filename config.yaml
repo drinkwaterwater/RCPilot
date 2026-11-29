@@ -14,7 +14,7 @@ agent:
       base_url: https://dashscope.aliyuncs.com/compatible-mode/v1    # OpenAI 兼容端点
       api_key_env: API_KEY                            # 读取 API KEY 的环境变量名
   local_model:
-    model_dir: data/models                            # 本地模型根目录，优先从本地加载，缺失则从魔塔社区下载
+    model_dir: D:\\ai-project\\models                 # 本地模型根目录，优先从本地加载，缺失则从魔塔社区下载
     embedding_model: BAAI/bge-large-zh-v1.5           # 启动时加载的本地嵌入模型（魔塔社区模型 id）
   context:
     messages:
