@@ -61,8 +61,11 @@ def ensure_model_local(model_dir: Path, model_id: str) -> Path:
     Raises:
         RuntimeError: 需要下载但下载失败时抛出。
     """
-    path: Path = resolve_local_path(model_dir, model_id)
-    if path.exists():
+    target: Path = resolve_local_path(model_dir, model_id)
+    path: Path = target
+    if not (path / "config.json").is_file():
+        path = target / "snapshots" / "master"
+    if (path / "config.json").is_file():
         logger.info("检测到本地模型，跳过下载: %s", path)
         return path
-    return download_from_modelscope(model_id, path)
+    return download_from_modelscope(model_id, target)
