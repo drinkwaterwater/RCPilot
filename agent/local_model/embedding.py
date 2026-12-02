@@ -65,9 +65,11 @@ class EmbeddingModel:
         Returns:
             归一化后的稠密向量（float 列表）。
         """
-        vector: Any = self._model.encode(text, normalize_embeddings=True)
+        vector: Any = self._model.encode(text, normalize_embeddings=True, show_progress_bar=False)
         return [float(x) for x in vector]
 
     def dim(self) -> int:
-        """返回嵌入模型的向量维度。"""
+        """返回嵌入模型的向量维度（兼容 sentence-transformers 新旧方法名）。"""
+        if hasattr(self._model, "get_embedding_dimension"):
+            return int(self._model.get_embedding_dimension())
         return int(self._model.get_sentence_embedding_dimension())

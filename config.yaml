@@ -1,3 +1,5 @@
+debug_mode: false                                     # 全局调试开关
+
 base:
   log:
     level: INFO                                       # 日志级别（DEBUG/INFO/WARNING/ERROR）
@@ -10,11 +12,11 @@ base:
 
 agent:
   llm:
-    - model: qwen3.8-flash                            # 模型（列表第一个为默认缺省模型）
+    - model: deepseek-v4.1-flash                      # 模型（列表第一个为默认缺省模型）
       base_url: https://dashscope.aliyuncs.com/compatible-mode/v1    # OpenAI 兼容端点
       api_key_env: API_KEY                            # 读取 API KEY 的环境变量名
   local_model:
-    model_dir: D:\\ai-project\\models                 # 本地模型根目录，优先从本地加载，缺失则从魔塔社区下载
+    model_dir: E:\\models                             # 本地模型根目录，优先从本地加载，缺失则从魔塔社区下载
     embedding_model: BAAI/bge-large-zh-v1.5           # 启动时加载的本地嵌入模型（魔塔社区模型 id）
   context:
     messages:
@@ -24,3 +26,8 @@ agent:
       similarity_merge_threshold: 0.9                 # 保存时相似度去重合并阈值（0-1）
       unstructured_search_top_k: 3                    # 组装上下文时非结构化记忆检索返回条数上限
       unstructured_search_min_score: 0.7              # 检索命中的最低相似度（0-1），低于此值不注入上下文
+  session:
+    sqlite_path: data/sessions.sqlite                 # 会话持久化 SQLite 文件路径（AsyncSqliteSaver 落盘，支持跨重启续跑）
+    history_file: data/cli_history                    # CLI 输入历史文件（prompt_toolkit 持久化上下键历史）
+  cli:
+    streaming: true                                   # 是否开启逐字流式输出（关闭则整段一次性打印）

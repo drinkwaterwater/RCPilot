@@ -9,7 +9,14 @@ from langgraph.types import Command
 
 from agent.harness.task_state import TaskStateBlock
 from agent.harness.tools import ToolMeta, register_tool
-from agent.state import ItemStatus, Step, new_step, new_task
+from agent.state import (
+    ItemStatus,
+    Step,
+    new_step,
+    new_task,
+    next_step_id,
+    next_task_id,
+)
 
 
 def _clone_tasks(runtime: ToolRuntime) -> list[dict[str, Any]]:
@@ -44,12 +51,16 @@ def add_task(goal: str, steps: list[str] | None = None, runtime: ToolRuntime = N
         Command 更新 state.tasks。
     """
     tasks = _clone_tasks(runtime)
-    step_objs: list[Step] = [new_step(desc) for desc in (steps or [])]
-    tasks.append(dict(new_task(goal, step_objs)))
+    task_id: str = next_task_id(tasks)
+    step_objs: list[Step] = [
+        new_step(desc, step_id=f"{task_id}s{i}")
+        for i, desc in enumerate(steps or [], start=1)
+    ]
+    tasks.append(dict(new_task(goal, step_objs, task_id=task_id)))
     return Command(update={
         "tasks": tasks,
         "messages": [ToolMessage(
-            content=f"已添加子任务: {goal}（含 {len(step_objs)} 个步骤）",
+            content=f"已添加子任务 {task_id}: {goal}（含 {len(step_objs)} 个步骤）",
             tool_call_id=runtime.tool_call_id,
         )],
     })
@@ -143,13 +154,15 @@ def add_step(description: str, runtime: ToolRuntime = None) -> Command:
     idx = TaskStateBlock.current_task_index(tasks)
     if idx < 0:
         return _err(runtime, "add_step 失败: 当前无进行中的子任务")
+    task_id: str = str(tasks[idx].get("id") or "")
     steps: list[dict[str, Any]] = list(tasks[idx].get("steps") or [])
-    steps.append(dict(new_step(description)))
+    step_id: str = next_step_id(task_id, steps)
+    steps.append(dict(new_step(description, step_id=step_id)))
     tasks[idx]["steps"] = steps
     return Command(update={
         "tasks": tasks,
         "messages": [ToolMessage(
-            content=f"已添加步骤: {description}",
+            content=f"已添加步骤 {step_id}: {description}",
             tool_call_id=runtime.tool_call_id,
         )],
     })

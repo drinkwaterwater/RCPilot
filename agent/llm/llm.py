@@ -80,6 +80,7 @@ class AgentLLM:
                     base_url=base_url,
                     api_key=api_key,
                     temperature=self._TEMPERATURE,
+                    streaming=True,
                 )
             except Exception as e:
                 raise ValueError(f"模型 {model} 客户端创建失败: {e}") from e
@@ -118,3 +119,56 @@ class AgentLLM:
             runnable = runnable.bind_tools(tools)
         reply: AIMessage = runnable.invoke(messages)
         return reply
+
+    async def ainvoke(
+        self,
+        messages: list[BaseMessage],
+        tools: list[BaseTool] | None = None,
+        *,
+        model: str = "",
+    ) -> AIMessage:
+        """异步调用大模型并返回回复消息（供异步节点 / 流式路径使用）。
+
+        Args:
+            messages: 作为本次调用完整上下文的消息列表。
+            tools: LangChain BaseTool 列表；为 None 或空时不绑定工具。
+            model: 指定模型；为空时使用当前默认模型。
+
+        Returns:
+            模型输出的 AIMessage。
+
+        Raises:
+            KeyError: 指定的 model 不存在时抛出。
+        """
+        target: str = model or self._default_model
+        if target not in self._clients:
+            raise KeyError(f"模型 {target} 未注册，可用: {list(self._clients.keys())}")
+
+        runnable: Any = self._clients[target]
+        if tools:
+            runnable = runnable.bind_tools(tools)
+        return await runnable.ainvoke(messages)
+
+    @property
+    def models(self) -> list[str]:
+        """已注册的全部模型名列表（保持配置顺序，第一个为初始默认模型）。"""
+        return list(self._clients.keys())
+
+    @property
+    def current_model(self) -> str:
+        """当前默认模型名。"""
+        return self._default_model
+
+    def set_default(self, model: str) -> None:
+        """切换默认模型（供 CLI 运行时 /model 命令调用）。
+
+        Args:
+            model: 目标模型名，须为已注册模型之一。
+
+        Raises:
+            KeyError: 指定的 model 不存在时抛出。
+        """
+        if model not in self._clients:
+            raise KeyError(f"模型 {model} 未注册，可用: {list(self._clients.keys())}")
+        self._default_model = model
+        logger.info("默认模型已切换为: %s", model)

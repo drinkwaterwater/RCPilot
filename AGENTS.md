@@ -8,18 +8,19 @@ RCPilot —— 基于 LangGraph 的智能故障根因排查 Agent。以「假设
 
 ```
 RCPilot/
-├── rcpilot.py                  # CLI 入口：运行时单例初始化 + 交互循环（追问续跑）
-├── config.yaml                 # 全局配置：日志 / Qdrant / LLM / 本地模型 / 上下文参数
+├── rcpilot.py                  # CLI 入口：运行时单例初始化 + Pi 式流式 REPL（斜杠命令 / 追问续跑 / 会话持久化）
+├── config.yaml                 # 全局配置：日志 / Qdrant / LLM / 本地模型 / 上下文 / 会话 / CLI
 ├── docker-compose.yml          # Qdrant 向量库容器编排
 ├── requirements.txt            # Python 依赖清单
 ├── base/                       # 基础设施层
 │   ├── config.py               #   config.yaml 加载（lru_cache 单例）、路径解析
 │   ├── database.py             #   Qdrant 客户端封装
-│   └── log.py                  #   日志（滚动文件 + 控制台）
+│   ├── log.py                  #   日志（滚动文件 + 控制台）
+│   └── session.py              #   会话持久化：AsyncSqliteSaver 工厂 + 会话索引（历史列表 / 续跑）
 ├── agent/                      # Agent 核心
 │   ├── state.py                #   公共类型：Phase / ItemStatus / Task / Step / Hypothesis / AgentState
 │   ├── graph/
-│   │   ├── graph.py            #   主图构建 build_graph + DiagnosisGraph（续跑语义 run）
+│   │   ├── graph.py            #   主图构建 build_graph + DiagnosisGraph（续跑 run / 异步流式 astream_run）
 │   │   └── nodes.py            #   llm_call 节点 + should_continue / should_pause 条件路由
 │   ├── harness/                # 运行时脚手架（Manager 单例 + Block 渲染层）
 │   │   ├── context.py          #   ContextAssembler：编排各 Block 组装 LLM 上下文
@@ -31,7 +32,7 @@ RCPilot/
 │   │   ├── knowledge.py        #   KnowledgeBlock：RAG 知识层（留白）
 │   │   ├── messages.py         #   ConversationManager（消息窗口 / 压缩）+ ConversationBlock
 │   │   └── tools.py            #   工具注册表：@register_tool + ToolMeta + route_tools 动态路由
-│   ├── llm/llm.py              #   AgentLLM：OpenAI 兼容客户端封装（单例）
+│   ├── llm/llm.py              #   AgentLLM：OpenAI 兼容客户端封装（单例，流式 ainvoke / 模型切换 set_default）
 │   └── local_model/            #   本地模型：嵌入模型加载，缺失时从魔塔社区下载
 ├── extensions/                 # 可插拔扩展（导入即自注册）
 │   ├── tools/                  #   全部内置工具（阶段 / 假设 / 任务 / 记忆 / 技能 / 追问）
@@ -57,14 +58,14 @@ graph TB
     START --> llm_call
     llm_call -->|should_continue: 有 tool_calls| tool_node
     llm_call -->|should_continue: 无 tool_calls| END
-    tool_node -->|should_pause: 无 pending_question| llm_call
-    tool_node -->|should_pause: 有 pending_question| END
+    tool_node -->|should_pause: 无 pending_questions| llm_call
+    tool_node -->|should_pause: 有 pending_questions| END
 ```
 
 - `llm_call`（[agent/graph/nodes.py](agent/graph/nodes.py) `make_llm_call`）：组装上下文 → `route_tools(state)` 动态路由工具 → `llm.invoke(messages, tools)`；异常写回 `err_msg` 终止本轮。
-- `tool_node`：LangGraph 官方 `ToolNode`，持有**全量**工具集执行，通过工具返回的 `Command` 写回状态。
+- `tool_node`：LangGraph 官方 `ToolNode`，持有**全量**工具集**并行**执行同一轮的多个 tool call，通过工具返回的 `Command` 写回状态。**并行写安全**：`messages` / `tasks` / `memory` 均为 `Annotated` + reducer（分别 `add_messages` / `merge_tasks` 按 id 并集递归合并 / `merge_structured_memory` 按 id 去重），避免同一 superstep 多工具写同一 key 触发 `InvalidUpdateError`；**新增可被并行写的 state 字段须同样配置 reducer**。
 - 工具**暴露**与**执行**解耦：LLM 每轮可见工具由 `route_tools(state)`（[agent/harness/tools.py](agent/harness/tools.py)）按状态计算，执行侧不受路由限制。
-- checkpointer（默认 `MemorySaver`）按 `thread_id` 持久化状态，`DiagnosisGraph.run()` 具有续跑语义：追加用户输入、清空 `pending_question` / `err_msg`，从上次 phase 继续。
+- checkpointer（`build_graph` 默认 `MemorySaver`，CLI 注入 `AsyncSqliteSaver` 落盘）按 `thread_id` 持久化状态，`DiagnosisGraph.run()` / `astream_run()` 具有续跑语义：追加用户输入、清空 `pending_questions` / `err_msg`，从上次 phase 继续。`astream_run()` 以 `stream_mode=["messages","updates"]` 逐个产出归一化事件（`token` / `tool_call` / `update` / `done`），供 CLI 实时渲染逐字流式输出与状态推进。
 
 ### 上下文注入（ContextAssembler）
 
@@ -103,7 +104,7 @@ graph TB
 
 - 各阶段职责与出口规则由 [agent/harness/prompts.py](agent/harness/prompts.py) 的 `PHASE_PROMPTS` 定义；阶段中文名 / 说明由 `_PHASE_LABELS` / `_PHASE_GLOSS` 单一来源维护，`_PHASE_OPTIONS` 动态生成 SYSTEM_PROMPT 中的枚举清单，保证提示词与 `Phase` 枚举一致。**新增 / 修改阶段时须同步更新这三处与 `PHASE_PROMPTS`**。
 - 条目状态统一使用 `ItemStatus`（`todo` / `in_progress` / `confirmed` / `cancelled`），步骤、子任务、假设共用同一套生命周期语义。
-- **人工介入（中断-等待-恢复）**：任意阶段证据不足时，LLM 调用 `ask_user`（[extensions/tools/user_interaction.py](extensions/tools/user_interaction.py)）写入 `state.pending_question` 且**不切换阶段**；`should_pause` 路由到 END 结束本轮；CLI 展示追问并等待输入，用户回复经 `DiagnosisGraph.run()` 清空 `pending_question` 后从当前 phase 续跑。
+- **人工介入（中断-等待-恢复）**：任意阶段证据不足时，LLM 调用 `ask_user`（[extensions/tools/user_interaction.py](extensions/tools/user_interaction.py)）写入 `state.pending_questions`（**支持一次抛多个问题**，列表顺序即问答对应关系）且**不切换阶段**；`should_pause` 路由到 END 结束本轮；CLI 逐条必答收集回答（空白拦截、允许显式「暂无」）、汇总确认（可重编第 k 项）后，按 `Q1/A1、Q2/A2…` 严格一一对应组装为一条回复，经 `astream_run()` 清空 `pending_questions` 后从当前 phase 续跑。
 - 状态层级：假设 → 任务列表 `tasks` → 子任务 `Task` → 步骤 `Step`；`tasks` 按顺序累积即完整排查轨迹，供总结 / 反思 / 报告复用。
 
 ### 工具清单（extensions/tools/）
@@ -117,7 +118,7 @@ graph TB
 | `save_structured_memory` | memory_structured_save.py | 结构化事实写入 state |
 | `save_unstructured_memory` | memory_unstructured_save.py | 非结构化经验写入向量库 |
 | `fetch_skill` | skill_fetch.py | 按需获取 Skill 完整正文 |
-| `ask_user` | user_interaction.py | 向用户追问并结束本轮 |
+| `ask_user` | user_interaction.py | 向用户追问（支持一次多问，逐条必答一一对应）并结束本轮 |
 
 新增工具规范：
 
@@ -132,6 +133,7 @@ graph TB
 - Python 3.10+（代码使用 `X | None` 等现代类型语法）
 - Qdrant 向量库
 - OpenAI 兼容 LLM API Key
+- 交互与持久化依赖：`prompt_toolkit`（REPL 输入 / 历史 / 补全）、`rich`（流式渲染 / Markdown / 面板）、`langgraph-checkpoint-sqlite` + `aiosqlite`（会话落盘续跑）——均已列入 `requirements.txt`
 
 ### 部署步骤
 
@@ -159,6 +161,8 @@ graph TB
    - `agent.llm`：模型列表（第一个为默认模型）、OpenAI 兼容端点
    - `agent.local_model`：本地嵌入模型（默认 `BAAI/bge-large-zh-v1.5`，优先从 `data/models` 加载，缺失自动从魔塔社区下载）
    - `agent.context`：对话压缩阈值 `max_recent_chars`、记忆 collection 名 / 去重阈值 / 检索条数上限 / 检索最低相似度
+   - `agent.session`：会话持久化 SQLite 路径 `sqlite_path`（AsyncSqliteSaver 落盘，跨重启续跑）、CLI 输入历史文件 `history_file`
+   - `agent.cli`：`streaming`（逐字流式输出开关，关闭则整段打印）；诊断报告固定 Markdown 渲染，无开关
 
 ### 运行
 
@@ -166,11 +170,33 @@ graph TB
 python -m rcpilot
 ```
 
-交互流程：
+**唯一入口，零命令行参数**：直接进入交互式流式 REPL（参照 Pi harness，终端「向下书写」不接管整屏，保留原生滚动 / 搜索）。会话续跑、模型切换等能力一律通过斜杠命令或启动后交互完成，不提供 `-p` / `--model` / `--thread` 等参数，也无无头模式。
 
-1. 输入故障描述开始诊断；
-2. Agent 按阶段状态机推进，若调用 `ask_user` 则显示 `[追问]` 并等待输入，回复后从当前阶段续跑；
-3. 到达 REPORT 阶段输出诊断报告；输入 `exit` / `quit` 退出。
+启动后：
+
+1. 打印欢迎横幅；若检测到历史会话，提示「输入 `/sessions` 续跑，或直接输入故障描述开始新会话」。
+2. 输入故障描述即开始诊断：模型输出**逐字流式**渲染，工具调用（`⚙`）、阶段切换（`➤`）、假设（`◆`）、任务（`▸`）、记忆（`✎`）等以彩色状态行实时刷新。
+3. 若 Agent 调用 `ask_user` 追问，弹出带编号的问题清单，**逐条必答**（纯空白被拦截并提示重问，允许显式输入「暂无 / 不清楚」），全部答完后**汇总确认**（支持「重编第 k 项 / 确认提交 / 取消」），提交后按 `Q1/A1、Q2/A2…` 一一对应注入并从当前阶段续跑。
+4. 到达 REPORT 阶段输出诊断报告（默认以 Markdown 渲染）。
+
+交互按键：`Enter` 提交；`↑` / `↓` 翻阅输入历史（持久化到 `agent.session.history_file`）；`Tab` 补全斜杠命令；运行中 `Ctrl+C` 中断本轮（保留已 checkpoint 状态）；`Ctrl+D` 或 `/exit` 退出。
+
+**斜杠命令**（本地处理，不进图）：
+
+| 命令 | 作用 |
+|---|---|
+| `/status` | 当前阶段、假设与任务概览 |
+| `/tree` | 完整排查轨迹（任务 → 步骤） |
+| `/report` | 以 Markdown 重显最新诊断报告 |
+| `/model` | 列出模型；`/model <名称>` 切换默认模型（下一轮生效） |
+| `/sessions` | 列出历史会话并按编号选择续跑 |
+| `/new` | 开启一个全新会话 |
+| `/skills` | 查看已发现的技能目录 |
+| `/clear` | 清屏 |
+| `/help` | 命令帮助 |
+| `/exit` | 退出（等价 `Ctrl+D`） |
+
+**会话持久化**：状态经 `AsyncSqliteSaver` 落盘到 `agent.session.sqlite_path`（默认 `data/sessions.sqlite`），并在同库 `sessions` 索引表记录 `thread_id → 标题 / 时间 / 阶段`（标题取首条故障描述摘要）。退出重启后历史不丢，可经 `/sessions` 续跑。
 
 日志输出到控制台与 `data/logs/rcpilot.log`。
 

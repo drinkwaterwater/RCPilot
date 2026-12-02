@@ -130,56 +130,173 @@ class ConversationState(TypedDict, total=False):
     summarized_count: int     # 已被摘要覆盖的消息条数
 
 
+def merge_structured_memory(
+    existing: MemoryState | None, update: MemoryState | None
+) -> MemoryState:
+    """结构化记忆 reducer：按 entry id 并集合并，保留既有顺序、追加新条目。
+
+    ToolNode 在同一 superstep 并行执行多个 save_structured_memory 时，各工具
+    基于旧 state 写回全量条目；本 reducer 以 id 去重合并，保证并行新增不丢失、不重复。
+
+    Args:
+        existing: 已累计的结构化记忆状态。
+        update: 单个工具写回的结构化记忆状态。
+
+    Returns:
+        合并后的 MemoryState。
+    """
+    merged: list[StructuredMemoryEntry] = list((existing or {}).get("structured") or [])
+    seen: set[str] = {str(e.get("id")) for e in merged}
+    for entry in (update or {}).get("structured") or []:
+        eid: str = str(entry.get("id"))
+        if eid not in seen:
+            merged.append(entry)
+            seen.add(eid)
+    return MemoryState(structured=merged)
+
+
+def merge_tasks(existing: list[Task] | None, update: list[Task] | None) -> list[Task]:
+    """任务列表 reducer：按 task id 合并，嵌套按 step id 递归合并步骤。
+
+    ToolNode 在同一 superstep 并行执行多个任务类工具（add_task / add_step 等）时，
+    各工具基于旧 state 写回全量任务；本 reducer 以 id 为准——新增项追加、既有项
+    任务级字段（status / conclusion / goal）由 update 覆盖、steps 递归按 id 合并，
+    从而保证并行新增任务 / 新增步骤不互相覆盖丢失，且 complete_task / cancel_task
+    的任务级状态变更能正确持久化。
+
+    Args:
+        existing: 已累计的任务列表。
+        update: 单个工具写回的任务列表。
+
+    Returns:
+        合并后的任务列表。
+    """
+    merged: list[Task] = [dict(t) for t in (existing or [])]
+    task_index: dict[str, int] = {str(t.get("id")): i for i, t in enumerate(merged)}
+    for task in update or []:
+        tid: str = str(task.get("id"))
+        if tid not in task_index:
+            merged.append(dict(task))
+            task_index[tid] = len(merged) - 1
+            continue
+        cur: Task = merged[task_index[tid]]
+        steps: list[Step] = [dict(s) for s in (cur.get("steps") or [])]
+        step_index: dict[str, int] = {str(s.get("id")): i for i, s in enumerate(steps)}
+        for step in task.get("steps") or []:
+            sid: str = str(step.get("id"))
+            if sid not in step_index:
+                steps.append(dict(step))
+                step_index[sid] = len(steps) - 1
+            else:
+                steps[step_index[sid]].update(step)
+        merged[task_index[tid]] = {**cur, **task, "steps": steps}
+    return merged
+
+
 class AgentState(TypedDict, total=False):
     """LangGraph 主图的共享状态（单状态机 · 单假设 · 任务列表）。
 
     层级关系为「假设 → 任务列表 tasks → 子任务 Task → 步骤列表 steps → 步骤 Step」，
     tasks 列表按顺序累积即整轮诊断的排查轨迹。
 
-    messages 使用 add_messages reducer 以追加方式合并；其余字段为覆盖式更新。
+    messages / tasks / memory 各用 reducer 合并同一 superstep 内的并行更新（避免
+    InvalidUpdateError）；其余标量字段为覆盖式更新。
     """
 
     messages: Annotated[list[Any], add_messages]     # 完整对话历史，由 add_messages 追加合并
     phase: str                                       # 单状态机阶段（Phase.value）
     current_hypothesis: Hypothesis                   # 单一当前假设
-    tasks: list[Task]                                # 任务列表，累积即排查轨迹
-    memory: MemoryState                              # 记忆上下文（结构化事实）
+    tasks: Annotated[list[Task], merge_tasks]        # 任务列表（reducer 合并并行新增，累积即排查轨迹）
+    memory: Annotated[MemoryState, merge_structured_memory]  # 记忆上下文（reducer 合并并行新增）
     knowledge: KnowledgeState                        # 知识上下文（RAG）
     conversation: ConversationState                  # 对话压缩元数据
-    pending_question: str                            # 待用户回复的追问（ask_user 写入，新一轮用户输入时清空）
+    pending_questions: list[str]                     # 待用户回复的追问清单（ask_user 写入，顺序即问答一一对应；新一轮用户输入时清空）
     err_msg: str | None                              # 异常错误信息
 
 
-def new_step(description: str, *, status: str = ItemStatus.TODO.value) -> Step:
-    """构造一个带唯一 id 的初始步骤。
+def next_task_id(tasks: list[Task]) -> str:
+    """生成下一个子任务的短 id（t1、t2…）。
+
+    扫描现有任务 id 取最大序号 +1，避免与已取消 / 已删除项的 id 冲突。
+
+    Args:
+        tasks: 当前任务列表。
+
+    Returns:
+        形如 "t{n}" 的新任务 id。
+    """
+    max_n: int = 0
+    for t in tasks or []:
+        tid: str = str(t.get("id") or "")
+        if tid.startswith("t") and tid[1:].isdigit():
+            max_n = max(max_n, int(tid[1:]))
+    return f"t{max_n + 1}"
+
+
+def next_step_id(task_id: str, steps: list[Step]) -> str:
+    """生成指定子任务下的下一个步骤短 id（如 t1s1、t1s2）。
+
+    扫描现有步骤 id 取最大序号 +1，避免与已取消 / 已删除步骤冲突。
+
+    Args:
+        task_id: 所属子任务 id。
+        steps: 该子任务当前的步骤列表。
+
+    Returns:
+        形如 "{task_id}s{n}" 的新步骤 id。
+    """
+    prefix: str = f"{task_id}s"
+    max_n: int = 0
+    for s in steps or []:
+        sid: str = str(s.get("id") or "")
+        tail: str = sid[len(prefix):] if sid.startswith(prefix) else ""
+        if tail.isdigit():
+            max_n = max(max_n, int(tail))
+    return f"{prefix}{max_n + 1}"
+
+
+def new_step(
+    description: str,
+    *,
+    status: str = ItemStatus.TODO.value,
+    step_id: str | None = None,
+) -> Step:
+    """构造一个带 id 的初始步骤。
 
     Args:
         description: 步骤描述（含"动作 + 预期判据"）。
         status: 初始状态，默认待办。
+        step_id: 步骤 id；为空时回退到随机短 id（正常由调用方按 next_step_id 传入可读 id）。
 
     Returns:
         字段齐备的 Step。
     """
     return Step(
-        id=uuid.uuid4().hex,
+        id=step_id or f"s{uuid.uuid4().hex[:8]}",
         description=description,
         status=status,
         conclusion="",
     )
 
 
-def new_task(goal: str, steps: list[Step] | None = None) -> Task:
-    """构造一个带唯一 id 的初始子任务。
+def new_task(
+    goal: str,
+    steps: list[Step] | None = None,
+    *,
+    task_id: str | None = None,
+) -> Task:
+    """构造一个带 id 的初始子任务。
 
     Args:
         goal: 子任务目标。
         steps: 初始步骤列表，默认空列表。
+        task_id: 子任务 id；为空时回退到随机短 id（正常由调用方按 next_task_id 传入可读 id）。
 
     Returns:
         字段齐备、状态为 in_progress 的 Task。
     """
     return Task(
-        id=uuid.uuid4().hex,
+        id=task_id or f"t{uuid.uuid4().hex[:8]}",
         goal=goal,
         status=ItemStatus.IN_PROGRESS.value,
         steps=list(steps or []),
@@ -226,6 +343,6 @@ def new_agent_state() -> AgentState:
         memory=MemoryState(structured=[]),
         knowledge=KnowledgeState(background="", historical=""),
         conversation=ConversationState(history_summary="", summarized_count=0),
-        pending_question="",
+        pending_questions=[],
         err_msg=None,
     )

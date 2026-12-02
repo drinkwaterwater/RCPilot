@@ -1,7 +1,11 @@
+aiosqlite
 langchain-core
 langchain-openai
 langgraph
+langgraph-checkpoint-sqlite
 modelscope
+prompt_toolkit
 pyyaml
 qdrant-client
+rich
 sentence-transformers

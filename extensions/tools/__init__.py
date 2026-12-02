@@ -9,4 +9,5 @@ from . import (  # noqa: F401  导入即注册，无需在此显式使用
     memory_unstructured_save,
     skill_fetch,
     user_interaction,
+    powershell_exec,
 )

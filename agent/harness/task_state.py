@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent.state import AgentState, ItemStatus, Step, Task
+from agent.state import AgentState, ItemStatus, Phase, Step, Task
 
 
 class TaskStateBlock:
@@ -20,7 +20,7 @@ class TaskStateBlock:
         Returns:
             格式化后的多行文本块。
         """
-        phase: str = state.get("phase", "") or "IDLE"
+        phase: str = state.get("phase", "") or Phase.HYPOTHESIS_GENERATION.value
         tasks: list[dict[str, Any]] = list(state.get("tasks") or [])
 
         lines: list[str] = [
@@ -32,18 +32,20 @@ class TaskStateBlock:
             lines.append("任务列表：（空）")
         else:
             lines.append(f"任务列表（共 {len(tasks)} 项）：")
+            lines.append("  （注：id=… 为该项唯一标识，回填状态 / 更新 / 取消时均以此 id 定位）")
             for idx, task in enumerate(tasks, start=1):
                 lines.append(self._format_task(idx, task))
 
         return "\n".join(lines)
 
     def _format_task(self, idx: int, task: dict[str, Any]) -> str:
-        """格式化单个子任务及其步骤。"""
+        """格式化单个子任务及其步骤（含可供工具定位的 task_id / step_id）。"""
         goal: str = task.get("goal", "")
         status: str = task.get("status", "")
         conclusion: str = task.get("conclusion", "")
+        tid: str = str(task.get("id") or "")
 
-        header: str = f"  {idx}. [{status}] {goal}"
+        header: str = f"  {idx}. (id={tid}) [{status}] {goal}"
         if conclusion:
             header += f" => {conclusion}"
 
@@ -57,12 +59,13 @@ class TaskStateBlock:
         return "\n".join(step_lines)
 
     def _format_step(self, idx: int, step: dict[str, Any]) -> str:
-        """格式化单个步骤。"""
+        """格式化单个步骤（含可供工具定位的 step_id）。"""
         desc: str = step.get("description", "")
         status: str = step.get("status", ItemStatus.TODO.value)
         conclusion: str = step.get("conclusion", "")
+        sid: str = str(step.get("id") or "")
 
-        line: str = f"      - #{idx} [{status}] {desc}"
+        line: str = f"      - #{idx} (id={sid}) [{status}] {desc}"
         if conclusion:
             line += f" => {conclusion}"
         return line

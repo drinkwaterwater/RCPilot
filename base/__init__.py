@@ -1,4 +1,4 @@
-"""base — 基础工具模块：配置、日志、数据库。导入本包即完成全局单例的初始化。"""
+"""base — 基础工具模块：配置、日志、数据库、调试统计。导入本包即完成全局单例的初始化。"""
 from __future__ import annotations
 
 from typing import Any
@@ -6,6 +6,7 @@ from typing import Any
 from base import config as config
 from base import database as database
 from base import log as log
+from base import stats as stats
 
 
 def _bootstrap() -> None:
@@ -25,7 +26,9 @@ def _bootstrap() -> None:
 
     database.init_database()
 
+    stats.init_stats()
 
-__all__ = ["config", "database", "log"]
+
+__all__ = ["config", "database", "log", "stats"]
 
 _bootstrap()

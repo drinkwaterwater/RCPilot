@@ -27,7 +27,7 @@ def init_database() -> None:
 
     qdrant_cfg: dict[str, Any] = db_cfg["qdrant"]
     url: str = qdrant_cfg["url"]
-    _qdrant_instance = QdrantClient(url=url)
+    _qdrant_instance = QdrantClient(url=url, check_compatibility=False)
     logger.info("Qdrant 客户端已连接: %s", url)
 
 
