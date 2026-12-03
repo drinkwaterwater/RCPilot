@@ -1,4 +1,4 @@
-debug_mode: false                                     # 全局调试开关
+debug_mode: true                                     # 全局调试开关
 
 base:
   log:
@@ -12,7 +12,7 @@ base:
 
 agent:
   llm:
-    - model: deepseek-v4.1-flash                      # 模型（列表第一个为默认缺省模型）
+    - model: qwen4-max                                # 模型（列表第一个为默认缺省模型）
       base_url: https://dashscope.aliyuncs.com/compatible-mode/v1    # OpenAI 兼容端点
       api_key_env: API_KEY                            # 读取 API KEY 的环境变量名
   local_model:

@@ -10,8 +10,8 @@
 - 每次工具执行的参数、返回内容与耗时（tool 事件）；
 - 模型 / 工具 / 节点异常。
 
-文件位于 data/stats/，命名「时间戳_问题现象概括.jsonl」；同一会话（thread）
-后续轮次追加写入同一文件。debug_mode 关闭时所有方法均为无操作，零额外开销。
+文件位于 data/stats/，命名「thread_id_问题现象概括.jsonl」；同一会话（thread）
+断点续跑时追加写入同一文件。debug_mode 关闭时所有方法均为无操作，零额外开销。
 """
 from __future__ import annotations
 
@@ -103,9 +103,12 @@ class StatsRecorder:
     def start_round(self, thread_id: str, user_input: str) -> None:
         """开启一轮记录：首轮为该会话创建统计文件，写入 round_start 事件。
 
+        文件命名: {thread_id}_{问题概括}.jsonl
+        同一 thread_id 复用同一文件（断点续跑追加写入）。
+
         Args:
             thread_id: 会话线程 id。
-            user_input: 本轮用户输入（首轮取其概括作为文件名）。
+            user_input: 本轮用户输入（首轮取其概括作为文件名后缀）。
         """
         if not self._enabled:
             return
@@ -113,8 +116,15 @@ class StatsRecorder:
             path: Path | None = self._files.get(thread_id)
             if path is None:
                 self._stats_dir.mkdir(parents=True, exist_ok=True)
-                ts: str = datetime.now().strftime("%Y%m%d_%H%M%S")
-                path = self._stats_dir / f"{ts}_{_sanitize_summary(user_input)}.jsonl"
+                summary: str = _sanitize_summary(user_input)
+                # 尝试复用同 thread_id 已有的文件（断点续跑场景）
+                existing: list[Path] = list(
+                    self._stats_dir.glob(f"{thread_id}_*.jsonl")
+                )
+                if existing:
+                    path = existing[0]
+                else:
+                    path = self._stats_dir / f"{thread_id}_{summary}.jsonl"
                 self._files[thread_id] = path
             self._rounds[thread_id] = self._rounds.get(thread_id, 0) + 1
             self._active_thread = thread_id

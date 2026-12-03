@@ -6,3 +6,4 @@
 - [2026-11-29] 修复 ModelScope 快照模型目录加载路径，根目录无配置时使用 snapshots/master。
 - [2026-11-29] 更新本地嵌入模型目录配置。
 - [2026-12-02] 新增会话持久化与流式 CLI（AsyncSqliteSaver 落盘 + 会话索引续跑）、通用审批门禁与 run_powershell 取证工具、全局 debug_mode 排查统计（LangGraph callbacks 挂图，JSONL 事件流写入 data/stats）；修复 phase 初始化断层、步骤 id 定位与子进程控制台污染；重写提示词为收敛版（证据够用即止、限定范围 confirmed、重测/步骤上限、批量探测），杜绝验证完美主义死循环。
+- [2026-12-03] stats 文件改为按 thread_id 命名支持断点续跑追加；新增 render-stats 技能（本地 Web 服务浏览诊断统计，LangSmith 风格前端）。
