@@ -9,6 +9,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from langchain_core.messages import HumanMessage
+
 from base import database
 from base.log import get_logger
 from agent.local_model import EmbeddingModel, LocalModel, get_local_model
@@ -59,7 +61,7 @@ class MemoryManager:
         self._merge_threshold: float = float(config.get("similarity_merge_threshold", 0.9))
         self._search_top_k: int = int(config.get("unstructured_search_top_k", 3))
         self._search_min_score: float = float(
-            config.get("unstructured_search_min_score", 0.7)
+            config.get("unstructured_search_min_score", 0.5)
         )
 
         local_model: LocalModel = get_local_model()
@@ -86,7 +88,7 @@ class MemoryManager:
             结果说明文本（保存成功 / 合并更新 / 失败原因）。
         """
         if not summary and not content:
-            return "memory.unstructured.save 失败: summary 与 content 均为空。"
+            return "save_unstructured_memory 失败: summary 与 content 均为空。"
         embed_text: str = summary or content
 
         try:
@@ -256,33 +258,58 @@ class MemoryBlock:
 
     @staticmethod
     def _build_query(state: AgentState) -> str:
-        """构造记忆检索查询：当前子任务目标 + 当前步骤描述。
+        """构造记忆检索查询：故障现象 + 当前子任务目标与步骤描述。
 
-        当前任务/当前步骤的定位规则统一由 TaskStateBlock.current_task /
-        current_step 提供，与任务状态块展示口径保持一致。
+        经验记忆的 summary 以故障现象为导向，故 query 以现象事实为主体：
+        优先取结构化记忆中的 symptom 条目，无则回退首条用户故障描述；
+        任务/步骤定位规则统一由 TaskStateBlock 提供，与任务状态块口径一致。
+        无任务时仍按现象检索，保证排查早期即可召回历史经验。
 
         Args:
             state: 当前 Agent 状态。
 
         Returns:
-            查询文本；无任务或无步骤描述时返回空字符串。
+            查询文本；现象与任务信息均缺失时返回空字符串。
         """
-        task: Task | None = TaskStateBlock.current_task(state)
-        if task is None:
-            return ""
-
         parts: list[str] = []
-        goal: str = str(task.get("goal", "") or "").strip()
-        if goal:
-            parts.append(f"当前任务：{goal}")
 
-        step: Step | None = TaskStateBlock.current_step(state)
-        if step is not None:
-            desc: str = str(step.get("description", "") or "").strip()
-            if desc:
-                parts.append(f"当前步骤：{desc}")
+        memory: MemoryState = state.get("memory") or {}
+        symptoms: list[str] = [
+            f"{e.get('key', '')}: {e.get('value', '')}"
+            for e in (memory.get("structured") or [])
+            if e.get("category") == "symptom"
+        ]
+        phenomenon: str = (
+            "；".join(symptoms)
+            if symptoms
+            else MemoryBlock._first_user_description(state)
+        )
+        if phenomenon:
+            parts.append(f"故障现象：{phenomenon[:300]}")
+
+        task: Task | None = TaskStateBlock.current_task(state)
+        if task is not None:
+            goal: str = str(task.get("goal", "") or "").strip()
+            if goal:
+                parts.append(f"当前任务：{goal}")
+
+            step: Step | None = TaskStateBlock.current_step(state)
+            if step is not None:
+                desc: str = str(step.get("description", "") or "").strip()
+                if desc:
+                    parts.append(f"当前步骤：{desc}")
 
         return "\n".join(parts)
+
+    @staticmethod
+    def _first_user_description(state: AgentState) -> str:
+        """取首条用户消息文本，作为无结构化症状事实时的故障现象回退。"""
+        for m in state.get("messages") or []:
+            if isinstance(m, HumanMessage) and isinstance(m.content, str):
+                text: str = m.content.strip()
+                if text:
+                    return text
+        return ""
 
 
 _instance: MemoryManager | None = None

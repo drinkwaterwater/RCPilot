@@ -1,4 +1,4 @@
-"""agent.graph.graph — 主图构建与运行封装：标准 ReAct 循环（llm_call ⇄ tool_node）。
+"""agent.graph.graph — 主图构建与运行封装。
 
 对外 API build_graph(...) 返回一个 DiagnosisGraph 对象，封装编译后的 LangGraph 与续跑入口 run。
 """
@@ -7,7 +7,6 @@ from __future__ import annotations
 from typing import Any, AsyncIterator
 
 from langchain_core.messages import HumanMessage
-from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import START, StateGraph
 from langgraph.prebuilt import ToolNode
@@ -15,18 +14,18 @@ from langgraph.prebuilt import ToolNode
 from base.log import get_logger
 from base.stats import StatsCallbackHandler, get_stats
 from agent.harness.context import ContextAssembler
-from agent.harness.tools import approval_gate, get_all_tools
+from agent.harness.tools import get_all_tools, tool_gate
 from agent.llm.llm import AgentLLM
 from agent.state import AgentState, Phase
 from agent.graph.nodes import make_llm_call, should_continue, should_pause
 
 logger = get_logger(__name__)
 
-_DEFAULT_RECURSION_LIMIT: int = 100
+_DEFAULT_RECURSION_LIMIT: int = 1000
 
 
 def _chunk_text(chunk: Any) -> str:
-    """从流式消息块中提取纯文本增量（兼容 str 与多模态 list 两种 content）。"""
+    """从流式消息块中提取纯文本增量。"""
     content: Any = getattr(chunk, "content", "")
     if isinstance(content, str):
         return content
@@ -42,7 +41,7 @@ def _chunk_text(chunk: Any) -> str:
 
 
 def _tool_calls_from_delta(delta: Any) -> list[dict[str, Any]]:
-    """从节点状态增量里提取本轮模型发起的工具调用（name + args）。"""
+    """从节点状态增量里提取本轮模型发起的工具调用。"""
     messages: Any = delta.get("messages") if isinstance(delta, dict) else None
     if not messages:
         return []
@@ -206,7 +205,7 @@ def build_graph(
     """
     graph: StateGraph = StateGraph(AgentState)
     graph.add_node("llm_call", make_llm_call(assembler, llm))
-    graph.add_node("tool_node", ToolNode(get_all_tools(), awrap_tool_call=approval_gate))
+    graph.add_node("tool_node", ToolNode(get_all_tools(), awrap_tool_call=tool_gate))
 
     graph.add_edge(START, "llm_call")
     graph.add_conditional_edges("llm_call", should_continue)

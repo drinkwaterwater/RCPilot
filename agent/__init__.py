@@ -1,1 +1,1 @@
-"""agent — Agent 核心编排层：诊断状态机、上下文工程、记忆、Skill/Tool 管理。"""
+"""agent — Agent 核心层：状态机编排（graph）、上下文/记忆/工具/技能/MCP 脚手架（harness）、LLM 与本地嵌入模型（llm / local_model）、状态定义与运行时装配（state / bootstrap）。"""

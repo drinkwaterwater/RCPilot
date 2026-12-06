@@ -73,7 +73,7 @@ def should_continue(state: AgentState) -> str:
 
 
 def should_pause(state: AgentState) -> str:
-    """条件路由：工具执行后若存在待回复追问清单（ask_user 写入）则结束本轮，否则回到 llm_call。
+    """条件路由：工具执行后若存在待回复追问清单则结束本轮，否则回到 llm_call。
 
     Args:
         state: 当前 Agent 状态。

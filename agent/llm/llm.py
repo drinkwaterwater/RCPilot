@@ -43,15 +43,18 @@ class AgentLLM:
     """Agent 大模型客户端，支持工具绑定与按模型切换。
 
     初始化时根据配置列表显式创建所有模型客户端，任一项创建失败 raise Error。
+    默认显式设置 HTTP 超时与重试上限，避免服务端无响应时长时间静默卡死。
     """
 
     _TEMPERATURE: float = 0.2
+    _TIMEOUT: float = 60.0
+    _MAX_RETRIES: int = 1 
 
     def __init__(self, config: list[dict[str, Any]]) -> None:
         """初始化并创建所有模型客户端。
 
         Args:
-            config: 字典列表，每项必须包含 model、base_url、api_key_env。
+            config: 字典列表，每项必须包含 model、base_url、api_key_env；可选 timeout与 max_retries。
 
         Raises:
             KeyError: 配置项缺少必需字段时抛出。
@@ -74,6 +77,9 @@ class AgentLLM:
                     f"模型 {model} 所需环境变量 {api_key_env} 未设置"
                 )
 
+            timeout: float = float(entry.get("timeout", self._TIMEOUT))
+            max_retries: int = int(entry.get("max_retries", self._MAX_RETRIES))
+
             try:
                 client = ChatOpenAI(
                     model=model,
@@ -81,6 +87,9 @@ class AgentLLM:
                     api_key=api_key,
                     temperature=self._TEMPERATURE,
                     streaming=True,
+                    stream_usage=True,
+                    timeout=timeout,
+                    max_retries=max_retries,
                 )
             except Exception as e:
                 raise ValueError(f"模型 {model} 客户端创建失败: {e}") from e
@@ -127,7 +136,7 @@ class AgentLLM:
         *,
         model: str = "",
     ) -> AIMessage:
-        """异步调用大模型并返回回复消息（供异步节点 / 流式路径使用）。
+        """异步调用大模型并返回回复消息。
 
         Args:
             messages: 作为本次调用完整上下文的消息列表。
@@ -151,7 +160,7 @@ class AgentLLM:
 
     @property
     def models(self) -> list[str]:
-        """已注册的全部模型名列表（保持配置顺序，第一个为初始默认模型）。"""
+        """已注册的全部模型名列表。"""
         return list(self._clients.keys())
 
     @property
@@ -160,7 +169,7 @@ class AgentLLM:
         return self._default_model
 
     def set_default(self, model: str) -> None:
-        """切换默认模型（供 CLI 运行时 /model 命令调用）。
+        """切换默认模型。
 
         Args:
             model: 目标模型名，须为已注册模型之一。

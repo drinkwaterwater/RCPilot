@@ -1,13 +1,12 @@
-"""agent.harness.messages — ConversationManager：对话消息窗口、陈旧工具消息替换与早期压缩摘要。"""
+"""agent.harness.messages — ConversationManager：对话消息窗口、陈旧工具消息替换与分层滑动淘汰。"""
 from __future__ import annotations
 
 from typing import Any
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
 from base.config import get_section
 from base.log import get_logger
-from agent.llm.llm import get_llm
 from agent.state import AgentState, ConversationState
 
 logger = get_logger(__name__)
@@ -15,28 +14,9 @@ logger = get_logger(__name__)
 _TOOL_KEEP_CHARS: int = 100
 _TOOL_OMIT_SUFFIX: str = "...（工具结果已截断，如需重新获取请再次调用对应工具）"
 
-_COMPRESS_INSTRUCTION: str = (
-    "你是 RCPilot 故障诊断 Agent 的历史压缩器。请把「较早的对话内容」并入「既有摘要」，"
-    "输出一份新的结构化摘要，供后续排查直接复用。\n"
-    "\n"
-    "按优先级保留：\n"
-    "1. 用户的纠错、指导与偏好：尽量保留原话，不得改写或省略；\n"
-    "2. 用户提出的问题与补充背景：谁、何时、哪台机器 / 服务、什么现象，保留原始表述；\n"
-    "3. 关键证据原文：主机 / 服务 / 实例名、指标名与具体数值、时间点、日志关键行，"
-    "原样保留，禁止概括为「指标异常」「日志有报错」这类模糊描述；\n"
-    "4. 已尝试但无结论的方向：做了什么、为何中止，避免后续重复排查。\n"
-    "\n"
-    "不必保留：寒暄、过程性说明、冗长的工具原始输出，以及系统状态已记录的条目。\n"
-    "\n"
-    "输出要求：\n"
-    "- 若存在既有摘要，与新内容合并去重，按时间顺序组织，不要丢弃仍然有效的历史信息；\n"
-    "- 使用简洁的分点列表，控制在 1000 字以内；\n"
-    "- 仅输出摘要正文，不要添加前言、解释或代码块标记。"
-)
-
 
 class ConversationManager:
-    """对话消息管理 + 早期消息压缩。"""
+    """对话消息管理：用户消息钉住 + AI/Tool 消息滑动淘汰。"""
 
     def __init__(self, config: dict[str, Any]) -> None:
         """初始化管理器。
@@ -48,45 +28,43 @@ class ConversationManager:
 
     def build_message_block(
         self, state: AgentState
-    ) -> tuple[list[BaseMessage], str, int]:
-        """处理对话消息。
+    ) -> tuple[list[BaseMessage], int]:
+        """处理对话消息：用户消息钉住 + AI/Tool 消息分层滑动淘汰。
 
         处理步骤：
-        1. 取尚未被摘要覆盖的近期消息（messages[summarized_count:]）。
+        1. 取尚未被淘汰的近期消息（messages[evicted_count:]）。
         2. 将最后一条 AIMessage 之前的 ToolMessage 替换为占位说明。
-        3. 字符数超过 max_recent_chars 时，把早期消息压缩进结构化摘要，仅保留近期窗口。
+        3. 字符数超过 max_recent_chars 时淘汰早期消息；若保留窗口以孤儿
+           ToolMessage 开头，回退切点连同其 AIMessage 一起保留，避免拆散调用对。
+        4. 已淘汰区间的 HumanMessage 全量钉住，置于注入序列头部。
 
         Args:
             state: 当前 Agent 状态。
 
         Returns:
-            注入的消息列表, 更新后的摘要, 更新后的 summarized_count。
+            注入的消息列表, 更新后的 evicted_count。
         """
         messages: list[BaseMessage] = list(state.get("messages") or [])
         conversation: ConversationState = state.get("conversation") or {}
-        history_summary: str = conversation.get("history_summary", "") or ""
-        summarized_count: int = conversation.get("summarized_count", 0) or 0
+        evicted_count: int = conversation.get("evicted_count", 0) or 0
+        evicted_count = max(0, min(evicted_count, len(messages)))
 
-        summarized_count = max(0, min(summarized_count, len(messages)))
-        recent: list[BaseMessage] = self._replace_stale_tool_messages(messages[summarized_count:])
-
-        summary: str = history_summary
-        new_count: int = summarized_count
-
-        total_chars: int = self._chars(recent)
-        if total_chars > self._max_recent_chars and len(recent) > 1:
-            cut: int = self._split_index(recent, self._max_recent_chars)
+        recent: list[BaseMessage] = self._replace_stale_tool_messages(messages[evicted_count:])
+        if self._chars(recent) > self._max_recent_chars and len(recent) > 1:
+            cut: int = min(
+                self._split_index(recent, self._max_recent_chars), len(recent) - 1
+            )
+            while cut > 0 and isinstance(recent[cut], ToolMessage):
+                cut -= 1
             if cut > 0:
-                early: list[BaseMessage] = recent[:cut]
-                summary = self._compress(summary, early)
-                new_count = summarized_count + cut
+                evicted_count += cut
                 recent = recent[cut:]
+                logger.debug("对话窗口滑动淘汰 %d 条早期消息", cut)
 
-        injected: list[BaseMessage] = []
-        if summary:
-            injected.append(SystemMessage(content=summary))
-        injected.extend(recent)
-        return injected, summary, new_count
+        pinned: list[BaseMessage] = [
+            m for m in messages[:evicted_count] if isinstance(m, HumanMessage)
+        ]
+        return pinned + recent, evicted_count
 
     def _replace_stale_tool_messages(self, messages: list[BaseMessage]) -> list[BaseMessage]:
         """将最后一条 AIMessage 之前的 ToolMessage 内容截断为前 100 字符 + 提示。
@@ -138,51 +116,22 @@ class ConversationManager:
         """估算一组消息的字符总量。"""
         return sum(len(str(m.content)) for m in messages)
 
-    def _compress(self, previous_summary: str, messages: list[BaseMessage]) -> str:
-        """调用大模型把早期消息与既有摘要合并压缩为新的结构化摘要。
-
-        Args:
-            previous_summary: 既有摘要文本。
-            messages: 本轮需并入摘要的早期消息。
-
-        Returns:
-            新的摘要文本；模型不可用时降级为保留既有摘要。
-        """
-        transcript: str = "\n".join(f"[{type(m).__name__}] {m.content}" for m in messages)
-        prompt_messages: list[BaseMessage] = [
-            SystemMessage(content=_COMPRESS_INSTRUCTION),
-        ]
-        if previous_summary:
-            prompt_messages.append(
-                HumanMessage(content=f"既有摘要：\n{previous_summary}")
-            )
-        prompt_messages.append(
-            HumanMessage(content=f"较早的对话内容：\n{transcript}")
-        )
-
-        try:
-            reply = get_llm().invoke(prompt_messages)
-            return str(reply.content)
-        except Exception as e:  # noqa: BLE001 - 压缩失败降级，保留既有摘要
-            logger.warning("对话压缩调用失败，降级保留既有摘要: %s", e)
-            return previous_summary
-
 
 class ConversationBlock:
-    """对话层组装器：早期摘要 + 近期消息窗口（含工具消息截断与超长压缩）。"""
+    """对话层组装器：钉住的早期用户消息 + 近期消息窗口（含工具消息截断与滑动淘汰）。"""
 
     @staticmethod
-    def build(state: AgentState) -> tuple[list[BaseMessage], str, int]:
-        """组装对话层消息并返回压缩元数据更新。
+    def build(state: AgentState) -> tuple[list[BaseMessage], int]:
+        """组装对话层消息并返回淘汰元数据更新。
 
-        工具消息截断、超出字符预算时压缩早期消息等具体处理，均由模块级
+        工具消息截断、超出字符预算时淘汰早期消息等具体处理，均由模块级
         ConversationManager 单例完成；本类只承接统一的 AgentState 入参。
 
         Args:
             state: 当前 Agent 状态。
 
         Returns:
-            注入的消息列表, 更新后的摘要, 更新后的 summarized_count。
+            注入的消息列表, 更新后的 evicted_count。
         """
         return get_conversation_manager().build_message_block(state)
 

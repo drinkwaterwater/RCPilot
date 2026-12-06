@@ -1,4 +1,4 @@
-"""agent.harness.skills — SkillManager：发现并加载 SKILL.md，提供目录文本与按需披露完整定义。"""
+"""agent.harness.skills — Skill 注册表与渐进式披露管理。"""
 from __future__ import annotations
 
 import re
@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from base.config import get_extension_disabled
 from base.log import get_logger
 from agent.state import AgentState
 
@@ -31,55 +32,106 @@ class SkillMeta:
     path: Path = Path()
 
 
-class SkillManager:
-    """Skill 发现与渐进式披露管理器。"""
+_FRONT_MATTER_RE: re.Pattern[str] = re.compile(
+    r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*\r?\n?",
+    re.DOTALL,
+)
 
-    _FRONT_MATTER_RE: re.Pattern[str] = re.compile(
-        r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*\r?\n?",
-        re.DOTALL,
+
+def _split_front_matter(text: str, source: str) -> tuple[dict[str, Any], str]:
+    """将 markdown 文本分割为 front matter 字典与正文。
+
+    Args:
+        text: SKILL.md 原始文本。
+        source: 来源文件路径，用于报错信息定位。
+
+    Returns:
+        (front_matter, body)。
+
+    Raises:
+        ValueError: 缺少 front matter 块、YAML 解析失败或 front matter 非键值映射时抛出。
+    """
+    match: re.Match[str] | None = _FRONT_MATTER_RE.match(text)
+    if match is None:
+        raise ValueError(f"SKILL.md 缺少 front matter: {source}")
+    raw_fm: str = match.group(1)
+    body: str = text[match.end():]
+    try:
+        parsed: Any = yaml.safe_load(raw_fm)
+    except yaml.YAMLError as e:
+        raise ValueError(f"SKILL.md front matter 解析失败: {source}: {e}") from e
+    if not isinstance(parsed, dict):
+        raise ValueError(f"SKILL.md front matter 须为键值映射: {source}")
+    return parsed, body
+
+
+def load_skill_file(skill_file: Path) -> SkillMeta:
+    """读取单个 SKILL.md 并解析为 SkillMeta。
+
+    Args:
+        skill_file: SKILL.md 文件路径。
+
+    Returns:
+        解析成功的元数据。
+
+    Raises:
+        ValueError: front matter 非法或缺少 name / description 时抛出。
+        OSError: 读取文件失败时抛出。
+    """
+    text: str = skill_file.read_text(encoding="utf-8")
+    fm, _body = _split_front_matter(text, str(skill_file))
+    name: str | None = fm.get("name")
+    if not name:
+        raise ValueError(f"SKILL.md 缺少 name: {skill_file}")
+    description: str | None = fm.get("description")
+    if not description:
+        raise ValueError(f"SKILL.md 缺少 description: {skill_file}")
+    return SkillMeta(
+        name=name,
+        description=description,
+        scenarios=list(fm.get("scenarios", []) or []),
+        path=skill_file,
     )
 
-    def __init__(self, skills_dir: Path) -> None:
+
+_SKILL_REGISTRY: dict[str, SkillMeta] = {}
+
+
+def register_skill(meta: SkillMeta) -> None:
+    """登记一个 Skill 定义（extensions/skills/ 自动扫描时调用）。
+
+    命中 extensions.skills.disable 名单的 Skill 不登记；同名重复登记报错。
+
+    Args:
+        meta: Skill 元数据。
+
+    Raises:
+        ValueError: 同名 Skill 已登记时抛出。
+    """
+    if meta.name in get_extension_disabled("skills"):
+        logger.info("Skill 已在禁用名单，跳过登记: %s", meta.name)
+        return
+    if meta.name in _SKILL_REGISTRY:
+        raise ValueError(f"Skill 重复注册: {meta.name}")
+    _SKILL_REGISTRY[meta.name] = meta
+    logger.info("已注册 Skill: %s", meta.name)
+
+
+def get_skills() -> list[SkillMeta]:
+    """返回全部已注册的 Skill 定义。"""
+    return list(_SKILL_REGISTRY.values())
+
+
+class SkillManager:
+    """Skill 渐进式披露管理器：从注册表承接已登记 Skill，提供目录与正文。"""
+
+    def __init__(self, skills: list[SkillMeta]) -> None:
         """初始化管理器。
 
         Args:
-            skills_dir: 存放各 Skill 子目录的根路径。
+            skills: 已注册的 Skill 元数据列表。
         """
-        self._skills_dir: Path = skills_dir
-        self._skills: dict[str, SkillMeta] = {}
-
-    def discover(self) -> None:
-        """启动时调用一次：遍历子目录读取 SKILL.md 并解析 front matter。
-
-        无 SKILL.md、解析失败或缺少 name/description 的项跳过并告警，重复调用会清空后重新发现。
-        """
-        self._skills.clear()
-        if not self._skills_dir.exists():
-            logger.warning("Skill 目录不存在: %s", self._skills_dir)
-            return
-
-        for skill_file in sorted(self._skills_dir.glob("*/SKILL.md")):
-            try:
-                text: str = skill_file.read_text(encoding="utf-8")
-            except OSError as e:
-                logger.warning("读取 SKILL.md 失败 %s: %s", skill_file, e)
-                continue
-            fm, _body = self._split_front_matter(text)
-            name: str | None = fm.get("name")
-            if not name:
-                logger.warning("SKILL.md 缺少 name，跳过: %s", skill_file)
-                continue
-            description: str | None = fm.get("description")
-            if not description:
-                logger.warning("SKILL.md 缺少 description，跳过: %s", skill_file)
-                continue
-            self._skills[name] = SkillMeta(
-                name=name,
-                description=description,
-                scenarios=list(fm.get("scenarios", []) or []),
-                path=skill_file,
-            )
-            logger.info("已加载 Skill: %s", name)
+        self._skills: dict[str, SkillMeta] = {m.name: m for m in skills}
 
     def get_catalog(self) -> str:
         """生成 Level 0 目录文本（常驻上下文），每行一个 Skill 摘要。"""
@@ -105,32 +157,10 @@ class SkillManager:
             return f"未找到 Skill: {name}（可用: {', '.join(self._skills) or '无'}）"
         try:
             text: str = meta.path.read_text(encoding="utf-8")
-        except OSError as e:
+            _fm, body = _split_front_matter(text, str(meta.path))
+        except (OSError, ValueError) as e:
             return f"读取 Skill {name} 失败: {e}"
-        _fm, body = self._split_front_matter(text)
         return body
-
-    @staticmethod
-    def _split_front_matter(text: str) -> tuple[dict[str, Any], str]:
-        """将 markdown 文本分割为 front matter 字典与正文。
-
-        Args:
-            text: SKILL.md 原始文本。
-
-        Returns:
-            (front_matter, body)；无合法 front matter 时返回 ({}, 全文)。
-        """
-        match: re.Match[str] | None = SkillManager._FRONT_MATTER_RE.match(text)
-        if match is None:
-            return {}, text
-        raw_fm: str = match.group(1)
-        body: str = text[match.end():]
-        try:
-            fm: dict[str, Any] = yaml.safe_load(raw_fm) or {}
-        except yaml.YAMLError as e:
-            logger.warning("解析 SKILL.md front matter 失败: %s", e)
-            fm = {}
-        return fm, body
 
 
 class SkillBlock:

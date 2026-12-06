@@ -116,18 +116,10 @@ class MemoryState(TypedDict, total=False):
     structured: list[StructuredMemoryEntry]
 
 
-class KnowledgeState(TypedDict, total=False):
-    """知识上下文分组：RAG 检索结果。"""
-
-    background: str           # 项目背景知识
-    historical: str           # 历史排查知识
-
-
 class ConversationState(TypedDict, total=False):
-    """对话压缩元数据分组。"""
+    """对话窗口元数据分组。"""
 
-    history_summary: str      # 早期对话压缩摘要
-    summarized_count: int     # 已被摘要覆盖的消息条数
+    evicted_count: int        # 已被滑动淘汰的早期消息条数
 
 
 def merge_structured_memory(
@@ -153,6 +145,33 @@ def merge_structured_memory(
             merged.append(entry)
             seen.add(eid)
     return MemoryState(structured=merged)
+
+
+def merge_hypotheses(
+    existing: list[Hypothesis] | None, update: list[Hypothesis] | None
+) -> list[Hypothesis]:
+    """假设历史 reducer：按 id 合并，新增项追加、既有项字段由 update 覆盖。
+
+    create_hypothesis 追加新假设，adjudicate_hypothesis 按 id 回填判定状态与 reason，
+    保证已判定假设（含排除原因）不随 current_hypothesis 覆盖而丢失。
+
+    Args:
+        existing: 已累计的假设历史列表。
+        update: 单个工具写回的假设条目列表。
+
+    Returns:
+        合并后的假设历史列表。
+    """
+    merged: list[Hypothesis] = [dict(h) for h in (existing or [])]
+    index: dict[str, int] = {str(h.get("id")): i for i, h in enumerate(merged)}
+    for hyp in update or []:
+        hid: str = str(hyp.get("id"))
+        if hid in index:
+            merged[index[hid]] = {**merged[index[hid]], **hyp}
+        else:
+            merged.append(dict(hyp))
+            index[hid] = len(merged) - 1
+    return merged
 
 
 def merge_tasks(existing: list[Task] | None, update: list[Task] | None) -> list[Task]:
@@ -199,17 +218,17 @@ class AgentState(TypedDict, total=False):
     层级关系为「假设 → 任务列表 tasks → 子任务 Task → 步骤列表 steps → 步骤 Step」，
     tasks 列表按顺序累积即整轮诊断的排查轨迹。
 
-    messages / tasks / memory 各用 reducer 合并同一 superstep 内的并行更新（避免
+    messages / tasks / hypotheses / memory 各用 reducer 合并同一 superstep 内的并行更新（避免
     InvalidUpdateError）；其余标量字段为覆盖式更新。
     """
 
     messages: Annotated[list[Any], add_messages]     # 完整对话历史，由 add_messages 追加合并
     phase: str                                       # 单状态机阶段（Phase.value）
     current_hypothesis: Hypothesis                   # 单一当前假设
+    hypotheses: Annotated[list[Hypothesis], merge_hypotheses]  # 假设历史（创建即入列，判定回填 status/reason）
     tasks: Annotated[list[Task], merge_tasks]        # 任务列表（reducer 合并并行新增，累积即排查轨迹）
     memory: Annotated[MemoryState, merge_structured_memory]  # 记忆上下文（reducer 合并并行新增）
-    knowledge: KnowledgeState                        # 知识上下文（RAG）
-    conversation: ConversationState                  # 对话压缩元数据
+    conversation: ConversationState                  # 对话窗口元数据（滑动淘汰计数）
     pending_questions: list[str]                     # 待用户回复的追问清单（ask_user 写入，顺序即问答一一对应；新一轮用户输入时清空）
     err_msg: str | None                              # 异常错误信息
 
@@ -266,7 +285,7 @@ def new_step(
     Args:
         description: 步骤描述（含"动作 + 预期判据"）。
         status: 初始状态，默认待办。
-        step_id: 步骤 id；为空时回退到随机短 id（正常由调用方按 next_step_id 传入可读 id）。
+        step_id: 步骤 id；为空时回退到随机短 id。
 
     Returns:
         字段齐备的 Step。
@@ -290,7 +309,7 @@ def new_task(
     Args:
         goal: 子任务目标。
         steps: 初始步骤列表，默认空列表。
-        task_id: 子任务 id；为空时回退到随机短 id（正常由调用方按 next_task_id 传入可读 id）。
+        task_id: 子任务 id；为空时回退到随机短 id。
 
     Returns:
         字段齐备、状态为 in_progress 的 Task。
@@ -339,10 +358,10 @@ def new_agent_state() -> AgentState:
         messages=[],
         phase=Phase.HYPOTHESIS_GENERATION.value,
         current_hypothesis=Hypothesis(),
+        hypotheses=[],
         tasks=[],
         memory=MemoryState(structured=[]),
-        knowledge=KnowledgeState(background="", historical=""),
-        conversation=ConversationState(history_summary="", summarized_count=0),
+        conversation=ConversationState(evicted_count=0),
         pending_questions=[],
         err_msg=None,
     )

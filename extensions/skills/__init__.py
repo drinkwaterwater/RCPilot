@@ -15,9 +15,8 @@ def _discover() -> None:
         skill_file: Path = sub / "SKILL.md"
         if not skill_file.is_file():
             continue
-        meta: SkillMeta | None = load_skill_file(skill_file)
-        if meta is not None:
-            register_skill(meta)
+        meta: SkillMeta = load_skill_file(skill_file)
+        register_skill(meta)
 
 
 _discover()
