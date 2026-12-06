@@ -1,11 +1,11 @@
 ---
 name: render-stats
-description: 启动本地 Web 服务浏览 data/stats 下的 JSONL 调试统计文件，LangSmith 风格的事件时间线。当用户要求查看/渲染/导出诊断统计、调试日志、stats 文件时使用。
+description: 启动本地 Web 服务浏览 data/stats 下的 JSONL 调试统计文件，即事件时间线。当用户要求查看/渲染/导出诊断统计、调试日志、stats 文件时使用。
 ---
 
 # Render Stats
 
-启动本地 Web 服务，以 LangSmith 风格展示 `data/stats/*.jsonl` 调试统计文件。
+启动本地 Web 服务，展示 `data/stats/*.jsonl` 调试统计文件。
 
 ## 使用方式
 

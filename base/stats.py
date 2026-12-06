@@ -1,16 +1,16 @@
 """base.stats — 调试统计记录器：debug_mode 开启时以 JSONL 事件流记录排查过程。
 
 采用 LangGraph 原生 callbacks 机制：StatsCallbackHandler 挂载在图调用配置上，
-由框架自动派发根图 / 节点 / 大模型 / 工具事件，无需在节点或工具内散点埋点。
+由框架自动派发根图 / 节点 / 大模型 / 工具事件。
 
-记录内容（类 LangSmith 追踪）：
-- 每轮（round）的用户输入与起止耗时（根图 chain 事件）；
-- llm_call 的完整上下文消息、模型回复（含 tool_calls / token 用量）与调用耗时；
-- 各节点写回的状态增量与节点耗时（node chain 事件）；
-- 每次工具执行的参数、返回内容与耗时（tool 事件）；
+记录内容：
+- 每轮的用户输入与起止耗时；
+- llm_call 的完整上下文消息、模型回复与调用耗时；
+- 各节点写回的状态增量与节点耗时；
+- 每次工具执行的参数、返回内容与耗时；
 - 模型 / 工具 / 节点异常。
 
-文件位于 data/stats/，命名「thread_id_问题现象概括.jsonl」；同一会话（thread）
+文件位于 data/stats/，命名「thread_id_问题现象概括.jsonl」；同一会话
 断点续跑时追加写入同一文件。debug_mode 关闭时所有方法均为无操作，零额外开销。
 """
 from __future__ import annotations
@@ -46,7 +46,7 @@ def _sanitize_summary(text: str) -> str:
 
 
 def _jsonable(obj: Any) -> Any:
-    """把任意状态对象递归转换为可 JSON 序列化结构（消息用 model_dump 全量保留）。"""
+    """把任意状态对象递归转换为可 JSON 序列化结构。"""
     if isinstance(obj, BaseMessage):
         return obj.model_dump(exclude_none=True)
     if isinstance(obj, dict):
@@ -73,7 +73,7 @@ def _result_payload(result: Any) -> Any:
 
 
 def _last_human_text(inputs: Any) -> str:
-    """从根图输入中提取本轮用户输入文本（取 messages 末条消息内容）。"""
+    """从根图输入中提取本轮用户输入文本。"""
     if isinstance(inputs, dict):
         messages: Any = inputs.get("messages") or []
         if messages:
@@ -81,6 +81,34 @@ def _last_human_text(inputs: Any) -> str:
             if isinstance(content, str) and content:
                 return content
     return str(inputs)[:100]
+
+
+def _extract_token_usage(message: Any, llm_output: Any) -> dict[str, Any]:
+    """从模型返回中提取 token 用量（优先 LangChain usage_metadata，回退 llm_output.token_usage）。
+
+    Args:
+        message: 模型回复消息（AIMessage），可能带 usage_metadata。
+        llm_output: LLMResult.llm_output，OpenAI 兼容端点常在此带 token_usage。
+
+    Returns:
+        含 input / output / total 的字典；模型未返回用量时为空字典。
+    """
+    usage: Any = getattr(message, "usage_metadata", None)
+    if isinstance(usage, dict) and usage:
+        return {
+            "input": usage.get("input_tokens"),
+            "output": usage.get("output_tokens"),
+            "total": usage.get("total_tokens"),
+        }
+    if isinstance(llm_output, dict):
+        tu: Any = llm_output.get("token_usage")
+        if isinstance(tu, dict) and tu:
+            return {
+                "input": tu.get("prompt_tokens"),
+                "output": tu.get("completion_tokens"),
+                "total": tu.get("total_tokens"),
+            }
+    return {}
 
 
 class StatsRecorder:
@@ -108,7 +136,7 @@ class StatsRecorder:
 
         Args:
             thread_id: 会话线程 id。
-            user_input: 本轮用户输入（首轮取其概括作为文件名后缀）。
+            user_input: 本轮用户输入。
         """
         if not self._enabled:
             return
@@ -117,7 +145,6 @@ class StatsRecorder:
             if path is None:
                 self._stats_dir.mkdir(parents=True, exist_ok=True)
                 summary: str = _sanitize_summary(user_input)
-                # 尝试复用同 thread_id 已有的文件（断点续跑场景）
                 existing: list[Path] = list(
                     self._stats_dir.glob(f"{thread_id}_*.jsonl")
                 )
@@ -137,7 +164,7 @@ class StatsRecorder:
             })
 
     def record(self, event: str, payload: dict[str, Any]) -> None:
-        """向当前活动轮次追加一条自定义事件（含轮内相对耗时）。
+        """向当前活动轮次追加一条自定义事件。
 
         Args:
             event: 事件类型名（llm_call / node_update / tool_exec / error 等）。
@@ -317,8 +344,10 @@ class StatsCallbackHandler(BaseCallbackHandler):
         message: Any = None
         if response.generations and response.generations[0]:
             message = getattr(response.generations[0][0], "message", None)
+        token_usage: dict[str, Any] = _extract_token_usage(message, response.llm_output)
         self._rec.record("llm_call", {
             "model": ctx["model"],
+            "prompt_tokens": token_usage.get("input"),
             "context_messages": _jsonable(ctx["messages"]),
             "tool_names": ctx["tool_names"],
             "response": _jsonable(message) if message is not None else _jsonable(response.generations),
@@ -423,7 +452,7 @@ class StatsCallbackHandler(BaseCallbackHandler):
 
 
 def init_stats() -> None:
-    """幂等初始化全局 StatsRecorder（读取全局 debug_mode 开关）。"""
+    """幂等初始化全局 StatsRecorder。"""
     global _INSTANCE
     if _INSTANCE is not None:
         return

@@ -45,22 +45,21 @@ def get_qdrant() -> QdrantClient:
     return _qdrant_instance
 
 
-def ensure_collection(name: str, size: int, *, distance: str = "COSINE") -> None:
-    """确保指定名称的稠密向量 collection 存在，不存在则按维度创建。
+def ensure_collection(name: str, size: int) -> None:
+    """确保指定名称的稠密向量 collection 存在，不存在则按维度以 COSINE 距离创建。
 
     Args:
         name: collection 名称。
         size: 向量维度。
-        distance: 距离度量（COSINE/DOT/EUCLID），默认 COSINE。
     """
     client: QdrantClient = get_qdrant()
     if client.collection_exists(name):
         return
     client.create_collection(
         collection_name=name,
-        vectors_config=VectorParams(size=size, distance=Distance(distance)),
+        vectors_config=VectorParams(size=size, distance=Distance.COSINE),
     )
-    logger.info("已创建向量 collection: %s (dim=%d, distance=%s)", name, size, distance)
+    logger.info("已创建向量 collection: %s (dim=%d, distance=COSINE)", name, size)
 
 
 def upsert_points(name: str, points: list[dict[str, Any]]) -> None:
