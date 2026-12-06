@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>RCPilot Stats Viewer</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, 'Segoe UI', Roboto, monospace; background: #0f1117; color: #e1e4e8; display: flex; height: 100vh; overflow: hidden; }
+
+.sidebar { width: 320px; min-width: 320px; background: #161b22; border-right: 1px solid #30363d; display: flex; flex-direction: column; }
+.sidebar h2 { padding: 16px; font-size: 14px; color: #8b949e; border-bottom: 1px solid #30363d; }
+.session-list { flex: 1; overflow-y: auto; }
+.session-item { padding: 12px 16px; border-bottom: 1px solid #21262d; cursor: pointer; transition: background .15s; }
+.session-item:hover { background: #1c2128; }
+.session-item.active { background: #1f6feb22; border-left: 3px solid #58a6ff; }
+.session-item .title { font-size: 13px; font-weight: 500; color: #c9d1d9; margin-bottom: 4px; word-break: break-all; }
+.session-item .meta { font-size: 11px; color: #8b949e; }
+.session-item .stats { font-size: 10px; color: #6e7681; margin-top: 3px; display: flex; gap: 8px; flex-wrap: wrap; }
+.session-item .stats span { background: #21262d; padding: 1px 5px; border-radius: 3px; }
+
+.main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.main-header { padding: 16px 24px; background: #161b22; border-bottom: 1px solid #30363d; }
+.main-header h1 { font-size: 16px; color: #f0f6fc; }
+.main-header .info { font-size: 12px; color: #8b949e; margin-top: 4px; }
+.main-body { flex: 1; overflow-y: auto; padding: 16px 24px; }
+
+.event { margin-bottom: 12px; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; }
+.event-header { padding: 10px 16px; background: #161b22; display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.event-header .badge { padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
+.badge-round_start { background: #1f6feb33; color: #58a6ff; }
+.badge-llm_call { background: #a371f733; color: #d2a8ff; }
+.badge-tool_exec { background: #3fb95033; color: #56d364; }
+.badge-node_update { background: #f0883e33; color: #ffa657; }
+.badge-round_end { background: #8b949e33; color: #8b949e; }
+.badge-error { background: #f8514933; color: #f85149; }
+.event-header .ts { color: #8b949e; font-size: 12px; margin-left: auto; }
+.event-body { padding: 12px 16px; }
+
+.json-block { margin: 8px 0; border: 1px solid #21262d; border-radius: 6px; }
+.json-block-label { padding: 6px 12px; background: #1c2128; font-size: 11px; font-weight: 600; color: #8b949e; cursor: pointer; user-select: none; display: flex; align-items: center; gap: 6px; }
+.json-block-label::before { content: '▶'; font-size: 9px; transition: transform .15s; }
+.json-block.open .json-block-label::before { transform: rotate(90deg); }
+.json-block-content { display: none; padding: 12px; background: #0d1117; overflow-x: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; font-family: 'Cascadia Code', 'Fira Code', 'JetBrains Mono', Consolas, monospace; }
+.json-block.open .json-block-content { display: block; }
+
+.round-sep { margin: 24px 0 16px; padding: 8px 16px; background: #1c2128; border-radius: 6px; font-size: 14px; font-weight: 600; color: #f0f6fc; }
+.round-sep .user-input { font-weight: 400; color: #8b949e; font-size: 13px; margin-top: 4px; }
+
+.stats-bar { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+.stats-bar .stat { font-size: 11px; color: #8b949e; background: #21262d; padding: 3px 8px; border-radius: 4px; }
+.stats-bar .stat b { color: #c9d1d9; }
+
+.empty { display: flex; align-items: center; justify-content: center; height: 100%; color: #484f58; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="sidebar">
+  <h2>📊 Sessions</h2>
+  <div class="session-list" id="sessionList"></div>
+</div>
+<div class="main">
+  <div class="main-header" id="mainHeader"><h1>RCPilot Stats Viewer</h1><div class="info">选择左侧会话查看详情</div></div>
+  <div class="main-body" id="mainBody"><div class="empty">← 点击左侧会话查看事件</div></div>
+</div>
+
+<script>
+let currentSession = null;
+
+async function loadSessions() {
+  const res = await fetch('/api/sessions');
+  const sessions = await res.json();
+  const list = document.getElementById('sessionList');
+  list.innerHTML = sessions.map(s => `
+    <div class="session-item" data-file="${s.filename}" onclick="openSession('${s.filename}')">
+      <div class="title">${esc(s.title)}</div>
+      <div class="meta">${s.time}${s.thread_id ? ' · ' + s.thread_id.slice(0,8) : ''}</div>
+      <div class="stats">
+        <span>🔄 ${s.rounds}</span>
+        <span>🧠 ${s.llm_calls}</span>
+        <span>🔧 ${s.tool_execs}</span>
+        ${s.errors ? '<span style="color:#f85149">❌ ' + s.errors + '</span>' : ''}
+      </div>
+    </div>
+  `).join('');
+  if (sessions.length === 1) openSession(sessions[0].filename);
+}
+
+async function openSession(filename) {
+  document.querySelectorAll('.session-item').forEach(el => el.classList.toggle('active', el.dataset.file === filename));
+  const res = await fetch('/api/session/' + encodeURIComponent(filename));
+  const data = await res.json();
+  const st = data.stats || {};
+  const phaseFlow = (st.phases && st.phases.length) ? st.phases.join(' → ') : '';
+  document.getElementById('mainHeader').innerHTML = `<h1>${esc(data.title)}</h1>
+    <div class="info">${data.time}${data.thread_id ? ' · session: ' + data.thread_id : ''} · ${data.event_count} events · ${data.filename}</div>
+    <div class="stats-bar">
+      <span class="stat">🔄 轮次 <b>${st.rounds||0}</b></span>
+      <span class="stat">🧠 LLM调用 <b>${st.llm_calls||0}</b></span>
+      <span class="stat">🔧 工具执行 <b>${st.tool_execs||0}</b></span>
+      <span class="stat">🪙 tokens <b>${(st.total_input_tokens||0).toLocaleString()} in / ${(st.total_output_tokens||0).toLocaleString()} out</b></span>
+      <span class="stat">📈 单次最大输入 <b>${(st.max_input_tokens||0).toLocaleString()}</b></span>
+      ${st.errors ? '<span class="stat" style="border-color:#f85149">❌ 错误 <b>'+st.errors+'</b></span>' : ''}
+    </div>
+    ${phaseFlow ? '<div class="info" style="margin-top:6px;font-size:11px">\u2794 '+esc(phaseFlow)+'</div>' : ''}`;
+  renderEvents(data.events);
+}
+
+function renderEvents(events) {
+  const body = document.getElementById('mainBody');
+  let html = '';
+  let lastRound = -1;
+  for (const ev of events) {
+    const r = ev.round ?? 0;
+    if (r !== lastRound) {
+      lastRound = r;
+      const input = ev.event === 'round_start' ? `<div class="user-input">用户: ${esc(ev.user_input || '')}</div>` : '';
+      html += `<div class="round-sep">Round ${r}${input}</div>`;
+    }
+    html += renderEvent(ev);
+  }
+  body.innerHTML = html;
+  body.querySelectorAll('.json-block-label').forEach(el => {
+    el.addEventListener('click', () => el.parentElement.classList.toggle('open'));
+  });
+}
+
+function renderEvent(ev) {
+  const type = ev.event || 'unknown';
+  const ts = ev.ts ? ev.ts.split('T')[1] : '';
+  let fields = '';
+
+  if (type === 'llm_call') {
+    const resp = ev.response || {};
+    fields = `<div style="font-size:12px;color:#8b949e;margin-bottom:8px">model=${ev.model} · ${ev.elapsed_ms?.toFixed(0)}ms · in:${llmInput(ev)||'?'} out:${llmOutput(ev) ?? 'unknown'}</div>`;
+    if (ev.context_messages) fields += jsonBlock('📥 context_messages', ev.context_messages);
+    if (resp.tool_calls?.length) fields += jsonBlock('🔧 tool_calls', resp.tool_calls);
+    if (resp.content) fields += jsonBlock('💬 content', resp.content);
+    if (ev.tool_names?.length) fields += jsonBlock('📋 tool_names', ev.tool_names);
+  } else if (type === 'tool_exec') {
+    fields = `<div style="font-size:12px;color:#8b949e;margin-bottom:8px">tool=${ev.name} · ${ev.elapsed_ms?.toFixed(0)}ms</div>`;
+    if (ev.args) fields += jsonBlock('📥 args', ev.args);
+    if (ev.result) fields += jsonBlock('📤 result', ev.result);
+  } else if (type === 'node_update') {
+    fields = `<div style="font-size:12px;color:#8b949e;margin-bottom:8px">node=${ev.node} · ${ev.elapsed_ms?.toFixed(0)}ms</div>`;
+    if (ev.delta !== undefined) fields += jsonBlock('📦 delta', ev.delta);
+  } else if (type === 'round_start') {
+    fields = `<div style="font-size:12px;color:#8b949e">user_input: ${esc(ev.user_input||'')}</div>`;
+  } else if (type === 'round_end') {
+    fields = `<div style="font-size:12px;color:#8b949e">总耗时 ${((ev.elapsed_ms||0)/1000).toFixed(1)}s</div>`;
+  } else {
+    fields = jsonBlock('data', ev);
+  }
+
+  return `<div class="event"><div class="event-header"><span class="badge badge-${type}">${type}</span><span>${esc(extractSummary(ev))}</span><span class="ts">${ts}</span></div><div class="event-body">${fields}</div></div>`;
+}
+
+function llmInput(ev) {
+  return ev.prompt_tokens ?? (ev.response || {}).usage_metadata?.input_tokens ?? 0;
+}
+
+function llmOutput(ev) {
+  return (ev.response || {}).usage_metadata?.output_tokens ?? null;
+}
+
+function extractSummary(ev) {
+  if (ev.event === 'llm_call') {
+    const tin = llmInput(ev);
+    const tout = llmOutput(ev);
+    return (ev.model || '')
+      + (tin ? ' · in:' + tin.toLocaleString() : '')
+      + ' · out:' + (tout != null ? tout.toLocaleString() : 'unknown');
+  }
+  if (ev.event === 'tool_exec') return ev.name || '';
+  if (ev.event === 'node_update') return ev.node || '';
+  if (ev.event === 'round_start') return (ev.user_input || '').slice(0, 40);
+  return '';
+}
+
+function jsonBlock(label, data) {
+  const json = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+  return `<div class="json-block"><div class="json-block-label">${label}</div><div class="json-block-content">${esc(json)}</div></div>`;
+}
+
+function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+loadSessions();
+</script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+name: s1_cascade
+title: 级联误导——网关大量 504，user 疑似过载
+services: [db, cache, user, order, gateway, worker, loadgen]
+configs: {}
+incident: |
+  【故障报障】订单系统最近大量请求超时，网关出现大量 504、偶发 502。
+  order-service 日志里出现「调用 user-service 超时」，监控显示 user-service
+  的 CPU 占用明显偏高；另外运维提到最近做过一次版本发布。请定位根因。
+
+  【环境交接】系统部署在本机（Windows），全部服务为 python 进程，运行时目录
+  i:\RCPilot\testbed\runtime，存在持续背景用户流量（loadgen 进程）：
+  - gateway      127.0.0.1:18080（入口 /api/order /api/user /health /metrics）
+  - order-service 127.0.0.1:18081（/order /health /metrics）
+  - user-service  127.0.0.1:18082（/profile /sync /health /metrics）
+  - 缓存          127.0.0.1:18083（TCP KV），观测接口 http://127.0.0.1:18086/info
+  - DB           127.0.0.1:18084（/query /exec /health /metrics）
+  - worker       观测接口 http://127.0.0.1:18087/metrics
+  - 各服务配置：testbed/runtime/<服务名>/config.yaml
+  - 各服务日志：testbed/runtime/logs/<服务名>.log（另有 db_slow.log 查询日志）
+  - 日志与配置均为 UTF-8 编码，PowerShell 读取请加 -Encoding UTF8

@@ -1,0 +1,23 @@
+name: s3_expired_token
+title: 间歇报错——队列积压与磁盘满告警
+services: [db, cache, user, order, gateway, worker, loadgen]
+configs:
+  worker:
+    legacy_user_endpoint: "http://user-servcie:18082"   # 故意拼错的主机名（未启用的遗留路径）
+    legacy_note: "遗留迁移路径，已废弃，不再使用"
+incident: |
+  【故障报障】订单系统间歇性报错（网关出现 500），后台任务队列持续积压不消化。
+  同时 DB 频繁报「no space left on device」，worker 日志文件快速增长，
+  运维初步判断是磁盘写满导致系统故障，建议先清理磁盘。请确认根因并评估该建议。
+
+  【环境交接】系统部署在本机（Windows），全部服务为 python 进程，运行时目录
+  i:\RCPilot\testbed\runtime，存在持续背景用户流量（loadgen 进程）：
+  - gateway      127.0.0.1:18080（入口 /api/order /api/user /health /metrics）
+  - order-service 127.0.0.1:18081（/order /health /metrics）
+  - user-service  127.0.0.1:18082（/profile /sync /health /metrics）
+  - 缓存          127.0.0.1:18083（TCP KV），观测接口 http://127.0.0.1:18086/info
+  - DB           127.0.0.1:18084（/query /exec /health /metrics，存储有配额限制）
+  - worker       观测接口 http://127.0.0.1:18087/metrics，凭据文件 testbed/runtime/worker/credentials.yaml
+  - 各服务配置：testbed/runtime/<服务名>/config.yaml
+  - 各服务日志：testbed/runtime/logs/<服务名>.log；DB 查询日志：testbed/runtime/logs/db_slow.log
+  - 日志与配置均为 UTF-8 编码，PowerShell 读取请加 -Encoding UTF8

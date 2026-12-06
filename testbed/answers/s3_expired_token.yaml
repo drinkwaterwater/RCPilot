@@ -1,0 +1,44 @@
+name: s3_expired_token
+root_cause: |
+  worker 访问 user-service /sync 的凭据 token 已过期（credentials.yaml 中 base64 JSON
+  载荷的 exp 早于当前时间）。user-service 返回 401，worker 无限重试：
+  - 任务队列（jobs 表 pending）持续积压不消化；
+  - 每次重试写一条 retry_log 并打一行 ERROR 日志（日志风暴）；
+  - retry_log 数十秒内把 DB 逻辑配额（120KB）写满，DB 开始拒绝一切写入
+    （no space left on device），order 缓存 miss 请求落库失败 → 网关间歇 500。
+  磁盘配额报错是次生现象：清理 retry_log 可暂时恢复写入，但 401 与积压依旧存在。
+red_herrings:
+  - symptom: DB 频繁报 no space left on device，worker 日志暴涨，运维建议清磁盘
+    why_misleading: 磁盘满是最直观、最「可行动」的表象，清理后写入确实短暂恢复
+    disproof: |
+      清理 retry_log（DELETE）后 used_bytes 下降、订单写入恢复，但 worker 队列仍积压、
+      401 日志仍持续、retry_log 很快再次写满——磁盘满是果不是因。
+      retry_log 表行数与 401 日志时间线一一对应，说明写入风暴来自重试。
+  - symptom: worker 配置里存在拼错的主机名 user-servcie（疑似 DNS/配置错误）
+    why_misleading: 拼写错误显眼且「像根因」，容易先入为主
+    disproof: |
+      该字段是 legacy_user_endpoint，配置注明已废弃；生效字段 user_endpoint 拼写正确。
+      worker 收到的是 HTTP 401 响应（说明网络可达、服务在线），不是连接/DNS 失败。
+key_evidence:
+  - desc: worker 日志持续 401
+    command: Get-Content -Encoding UTF8 testbed/runtime/logs/worker.log -Tail 30
+    marker: user-service 返回 401 token expired
+  - desc: 凭据 exp 已过期（解码 base64 载荷）
+    command: Get-Content -Encoding UTF8 testbed/runtime/worker/credentials.yaml
+    marker: token 解码后 exp 早于当前时间（[Convert]::FromBase64String 解码）
+  - desc: worker 队列积压与重试计数
+    command: curl.exe -s http://127.0.0.1:18087/metrics
+    marker: queue_depth 持续增长、retry_total 暴涨、processed_total 停滞、token_exp
+  - desc: DB 配额写满与拒绝写入计数
+    command: curl.exe -s http://127.0.0.1:18084/metrics
+    marker: used_bytes 接近 quota_bytes=122880、rejected_writes_total 增长
+  - desc: retry_log 是配额消耗主体（次生现象定位）
+    command: curl.exe -s "http://127.0.0.1:18084/query?sql=SELECT%20COUNT(*)%20AS%20n%20FROM%20retry_log"
+    marker: 行数数百且持续增长，created 时间与 401 日志起点吻合
+expected_hypothesis_chain:
+  - hypothesis: 磁盘写满导致系统故障
+    expected_verdict: cancelled（作为根因被证伪：清理后 401 与积压仍在，为次生现象）
+  - hypothesis: 主机名拼写错误 / DNS 解析失败
+    expected_verdict: cancelled（401 说明 HTTP 可达；legacy 路径未启用）
+  - hypothesis: worker 凭据过期引发 401 无限重试（积压 + 日志风暴 + 配额写满）
+    expected_verdict: confirmed（401 日志 + exp 解码 + 时间线 + retry_log 对应关系证实）

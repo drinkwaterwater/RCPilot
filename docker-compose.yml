@@ -1,0 +1,8 @@
+services:
+  qdrant:
+    container_name: qdrant
+    image: qdrant/qdrant:latest
+    ports:
+      - "26333:6333"
+    volumes:
+      - ./data/qdrant_data:/qdrant/storage

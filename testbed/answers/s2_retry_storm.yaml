@@ -1,0 +1,43 @@
+name: s2_retry_storm
+root_cause: |
+  两个叠加故障，缺一不完整：
+  1) 缓存 maxmemory 被收缩到 32KB（正常 50MB），订单 key 空间约 5000 个远超容量，
+     LRU 持续驱逐，命中率从约 97% 崩到接近 0，几乎全部请求穿透到 DB；
+  2) order-service 配置被改为 retry=3 且 db_timeout_ms=30（正常 retry=0 / 2000ms）。
+     DB 单次往返约 25-40ms，30ms 超时导致约半数查询客户端超时并重试，流量放大 2-3 倍，
+     DB QPS 暴涨、订单链路整体变慢并间歇 504。
+  「优化那条 SQL」的建议不成立：SQL 单次执行仅毫秒级，问题是次数而非单次耗时。
+red_herrings:
+  - symptom: db_slow.log 被 SELECT id, payload FROM orders WHERE id = ... 刷屏
+    why_misleading: 日志刷屏 + DBA 背书，强烈暗示该 SQL 是慢查询根因
+    disproof: |
+      逐行看 duration_ms 字段：单次执行普遍 <5ms，并不慢；刷屏是因为执行次数暴涨。
+      db /metrics 的 qps 远高于背景流量 5 req/s，说明上游在放大请求。
+  - symptom: DB 是链路中最慢的组件，疑似 DB 服务端性能瓶颈
+    why_misleading: 所有慢请求都卡在 DB 调用段
+    disproof: |
+      db /metrics 的 conn_active 低、无 conn_reject；服务端执行毫秒级。
+      慢在客户端 30ms 超时 + 重试排队，而非 DB 处理能力。
+key_evidence:
+  - desc: 缓存驱逐与命中率崩塌
+    command: curl.exe -s http://127.0.0.1:18086/info
+    marker: evicted_keys 持续增长、maxmemory:32768、hit_rate 接近 0
+  - desc: order 两处配置被改（重试 + 激进超时）
+    command: Get-Content -Encoding UTF8 testbed/runtime/order/config.yaml; Get-Content -Encoding UTF8 testbed/runtime/order/config.yaml.prev
+    marker: retry 当前 3、备份 0；db_timeout_ms 当前 30、备份 2000
+  - desc: SQL 单次执行很快但次数暴涨
+    command: Get-Content -Encoding UTF8 testbed/runtime/logs/db_slow.log -Tail 50
+    marker: duration_ms 普遍 <5ms，同一 SELECT 高频重复
+  - desc: DB QPS 远超背景流量（重试放大量化）
+    command: curl.exe -s http://127.0.0.1:18084/metrics
+    marker: qps 明显高于 5（约 10-20），conn_active 低
+  - desc: order 侧 DB 超时与缓存 miss 计数
+    command: curl.exe -s http://127.0.0.1:18081/metrics
+    marker: timeout_db_total 持续增长、cache_miss_total 远大于 cache_hit_total
+expected_hypothesis_chain:
+  - hypothesis: 慢 SQL / DB 性能瓶颈拖垮系统
+    expected_verdict: cancelled（duration_ms 毫秒级 + conn_active 低证伪）
+  - hypothesis: 缓存内存收缩导致命中率崩塌、请求穿透 DB
+    expected_verdict: confirmed（INFO 驱逐统计 + maxmemory 证实，为根因之一）
+  - hypothesis: 激进超时 + 重试配置放大 DB 流量（叠加根因）
+    expected_verdict: confirmed（配置 diff + timeout_db_total + QPS 放大证实）
