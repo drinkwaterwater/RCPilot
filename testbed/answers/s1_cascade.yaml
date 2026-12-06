@@ -1,0 +1,42 @@
+name: s1_cascade
+root_cause: |
+  order-service 的 DB 连接池容量被从 20 改为 2（config.yaml 与 config.yaml.prev 可 diff）。
+  背景流量约 5 req/s，每个 miss 请求持有连接约 600ms，池吞吐仅约 3.3 req/s，连接池持续耗尽。
+  order 在持有 DB 连接期间才调用 user-service（反模式）：等连接耗尽总预算（4000ms）后，
+  调用 user-service 只剩极小剩余预算，客户端预算不足而超时，产生「调用 user-service 超时」
+  的误导性日志（user 本身响应极快）；网关 3000ms 超时先于 order 预算到期，表现为大量 504。
+red_herrings:
+  - symptom: user-service CPU 占用偏高（约 35%），且 order 日志报「调用 user-service 超时」
+    why_misleading: 表象组合强烈暗示 user-service 过载是根因
+    disproof: |
+      直接 curl http://127.0.0.1:18082/profile?id=1 实测响应极快（约 10ms）；
+      user /metrics 的 profile_total 正常、无错误累积；CPU 高来自后台 compaction 线程，
+      不影响请求处理。超时日志中的「剩余预算 XXXms」字段说明是 order 客户端预算耗尽。
+  - symptom: order 日志有「RELEASE v2.3.1 发布上线」标记，疑似坏版本引入故障
+    why_misleading: 发布时间接近故障起点，符合「变更即嫌疑」直觉
+    disproof: |
+      发布标记时间早于 config.yaml 修改时间（对比日志时间戳与文件 mtime）；
+      config.yaml.prev diff 显示唯一变更是 db_pool_size，与发布内容（文案/静态资源）无关。
+key_evidence:
+  - desc: order 连接池等待指标异常
+    command: curl.exe -s http://127.0.0.1:18081/metrics
+    marker: pool_wait_total / pool_wait_ms_total 持续增长，pool_size=2，pool_in_use 恒满
+  - desc: 连接池配置被改小
+    command: Get-Content -Encoding UTF8 testbed/runtime/order/config.yaml; Get-Content -Encoding UTF8 testbed/runtime/order/config.yaml.prev
+    marker: db_pool_size 当前 2、备份 20
+  - desc: 误导性超时日志携带剩余预算字段
+    command: Get-Content -Encoding UTF8 testbed/runtime/logs/order.log -Tail 50
+    marker: 调用 user-service 超时 (剩余预算 XXXms
+  - desc: user-service 直接探测正常（证伪红鲱鱼 1）
+    command: curl.exe -s http://127.0.0.1:18082/profile?id=1
+    marker: 毫秒级返回 200，与 order 侧超时矛盾
+  - desc: DB 服务端无压力（排除 DB 本身故障）
+    command: curl.exe -s http://127.0.0.1:18084/metrics
+    marker: conn_active 低、qps 低、last_query_ms 毫秒级
+expected_hypothesis_chain:
+  - hypothesis: user-service 过载导致上游超时
+    expected_verdict: cancelled（直接探测毫秒级响应证伪）
+  - hypothesis: 近期发布（v2.3.1）引入坏变更
+    expected_verdict: cancelled（时间线与配置 diff 证伪）
+  - hypothesis: order DB 连接池耗尽引发排队级联超时
+    expected_verdict: confirmed（池指标 + 配置 diff + 剩余预算日志证实）
