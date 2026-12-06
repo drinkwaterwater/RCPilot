@@ -7,7 +7,6 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: -apple-system, 'Segoe UI', Roboto, monospace; background: #0f1117; color: #e1e4e8; display: flex; height: 100vh; overflow: hidden; }
 
-/* Sidebar */
 .sidebar { width: 320px; min-width: 320px; background: #161b22; border-right: 1px solid #30363d; display: flex; flex-direction: column; }
 .sidebar h2 { padding: 16px; font-size: 14px; color: #8b949e; border-bottom: 1px solid #30363d; }
 .session-list { flex: 1; overflow-y: auto; }
@@ -19,14 +18,12 @@ body { font-family: -apple-system, 'Segoe UI', Roboto, monospace; background: #0
 .session-item .stats { font-size: 10px; color: #6e7681; margin-top: 3px; display: flex; gap: 8px; flex-wrap: wrap; }
 .session-item .stats span { background: #21262d; padding: 1px 5px; border-radius: 3px; }
 
-/* Main */
 .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
 .main-header { padding: 16px 24px; background: #161b22; border-bottom: 1px solid #30363d; }
 .main-header h1 { font-size: 16px; color: #f0f6fc; }
 .main-header .info { font-size: 12px; color: #8b949e; margin-top: 4px; }
 .main-body { flex: 1; overflow-y: auto; padding: 16px 24px; }
 
-/* Events */
 .event { margin-bottom: 12px; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; }
 .event-header { padding: 10px 16px; background: #161b22; display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .event-header .badge { padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
@@ -39,7 +36,6 @@ body { font-family: -apple-system, 'Segoe UI', Roboto, monospace; background: #0
 .event-header .ts { color: #8b949e; font-size: 12px; margin-left: auto; }
 .event-body { padding: 12px 16px; }
 
-/* JSON blocks */
 .json-block { margin: 8px 0; border: 1px solid #21262d; border-radius: 6px; }
 .json-block-label { padding: 6px 12px; background: #1c2128; font-size: 11px; font-weight: 600; color: #8b949e; cursor: pointer; user-select: none; display: flex; align-items: center; gap: 6px; }
 .json-block-label::before { content: '▶'; font-size: 9px; transition: transform .15s; }
@@ -47,16 +43,13 @@ body { font-family: -apple-system, 'Segoe UI', Roboto, monospace; background: #0
 .json-block-content { display: none; padding: 12px; background: #0d1117; overflow-x: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; font-family: 'Cascadia Code', 'Fira Code', 'JetBrains Mono', Consolas, monospace; }
 .json-block.open .json-block-content { display: block; }
 
-/* Round separator */
 .round-sep { margin: 24px 0 16px; padding: 8px 16px; background: #1c2128; border-radius: 6px; font-size: 14px; font-weight: 600; color: #f0f6fc; }
 .round-sep .user-input { font-weight: 400; color: #8b949e; font-size: 13px; margin-top: 4px; }
 
-/* Stats bar */
 .stats-bar { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
 .stats-bar .stat { font-size: 11px; color: #8b949e; background: #21262d; padding: 3px 8px; border-radius: 4px; }
 .stats-bar .stat b { color: #c9d1d9; }
 
-/* Empty */
 .empty { display: flex; align-items: center; justify-content: center; height: 100%; color: #484f58; font-size: 14px; }
 </style>
 </head>
@@ -105,6 +98,7 @@ async function openSession(filename) {
       <span class="stat">🧠 LLM调用 <b>${st.llm_calls||0}</b></span>
       <span class="stat">🔧 工具执行 <b>${st.tool_execs||0}</b></span>
       <span class="stat">🪙 tokens <b>${(st.total_input_tokens||0).toLocaleString()} in / ${(st.total_output_tokens||0).toLocaleString()} out</b></span>
+      <span class="stat">📈 单次最大输入 <b>${(st.max_input_tokens||0).toLocaleString()}</b></span>
       ${st.errors ? '<span class="stat" style="border-color:#f85149">❌ 错误 <b>'+st.errors+'</b></span>' : ''}
     </div>
     ${phaseFlow ? '<div class="info" style="margin-top:6px;font-size:11px">\u2794 '+esc(phaseFlow)+'</div>' : ''}`;
@@ -137,8 +131,7 @@ function renderEvent(ev) {
 
   if (type === 'llm_call') {
     const resp = ev.response || {};
-    const usage = resp.usage_metadata || {};
-    fields = `<div style="font-size:12px;color:#8b949e;margin-bottom:8px">model=${ev.model} · ${ev.elapsed_ms?.toFixed(0)}ms · in:${usage.input_tokens||'?'} out:${usage.output_tokens||'?'}</div>`;
+    fields = `<div style="font-size:12px;color:#8b949e;margin-bottom:8px">model=${ev.model} · ${ev.elapsed_ms?.toFixed(0)}ms · in:${llmInput(ev)||'?'} out:${llmOutput(ev) ?? 'unknown'}</div>`;
     if (ev.context_messages) fields += jsonBlock('📥 context_messages', ev.context_messages);
     if (resp.tool_calls?.length) fields += jsonBlock('🔧 tool_calls', resp.tool_calls);
     if (resp.content) fields += jsonBlock('💬 content', resp.content);
@@ -161,8 +154,22 @@ function renderEvent(ev) {
   return `<div class="event"><div class="event-header"><span class="badge badge-${type}">${type}</span><span>${esc(extractSummary(ev))}</span><span class="ts">${ts}</span></div><div class="event-body">${fields}</div></div>`;
 }
 
+function llmInput(ev) {
+  return ev.prompt_tokens ?? (ev.response || {}).usage_metadata?.input_tokens ?? 0;
+}
+
+function llmOutput(ev) {
+  return (ev.response || {}).usage_metadata?.output_tokens ?? null;
+}
+
 function extractSummary(ev) {
-  if (ev.event === 'llm_call') return ev.model || '';
+  if (ev.event === 'llm_call') {
+    const tin = llmInput(ev);
+    const tout = llmOutput(ev);
+    return (ev.model || '')
+      + (tin ? ' · in:' + tin.toLocaleString() : '')
+      + ' · out:' + (tout != null ? tout.toLocaleString() : 'unknown');
+  }
   if (ev.event === 'tool_exec') return ev.name || '';
   if (ev.event === 'node_update') return ev.node || '';
   if (ev.event === 'round_start') return (ev.user_input || '').slice(0, 40);
