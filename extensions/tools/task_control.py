@@ -8,7 +8,7 @@ from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 
 from agent.harness.task_state import TaskStateBlock
-from agent.harness.tools import ToolMeta, register_tool
+from agent.harness.tools import ToolMeta
 from agent.state import (
     ItemStatus,
     Step,
@@ -25,7 +25,7 @@ def _clone_tasks(runtime: ToolRuntime) -> list[dict[str, Any]]:
 
 
 def _err(runtime: ToolRuntime, msg: str) -> Command:
-    """构造错误 ToolMessage 的 Command（不修改其他 state）。"""
+    """构造错误 ToolMessage 的 Command。"""
     return Command(update={
         "messages": [ToolMessage(content=msg, tool_call_id=runtime.tool_call_id)]
     })
@@ -33,13 +33,11 @@ def _err(runtime: ToolRuntime, msg: str) -> Command:
 
 ADD_TASK_META: ToolMeta = ToolMeta(
     name="add_task",
+    handler="add_task",
     description="追加一个新的子任务到任务列表；steps 省略时创建零步骤子任务，可后续用 add_step 补充。",
-    namespace="diagnostic",
-    permission_level=1,
 )
 
 
-@register_tool(ADD_TASK_META)
 def add_task(goal: str, steps: list[str] | None = None, runtime: ToolRuntime = None) -> Command:
     """追加新子任务。
 
@@ -68,13 +66,11 @@ def add_task(goal: str, steps: list[str] | None = None, runtime: ToolRuntime = N
 
 COMPLETE_TASK_META: ToolMeta = ToolMeta(
     name="complete_task",
+    handler="complete_task",
     description="标记子任务为已完成并回填结论。",
-    namespace="diagnostic",
-    permission_level=1,
 )
 
 
-@register_tool(COMPLETE_TASK_META)
 def complete_task(task_id: str, conclusion: str, runtime: ToolRuntime = None) -> Command:
     """完成子任务。
 
@@ -102,13 +98,11 @@ def complete_task(task_id: str, conclusion: str, runtime: ToolRuntime = None) ->
 
 CANCEL_TASK_META: ToolMeta = ToolMeta(
     name="cancel_task",
+    handler="cancel_task",
     description="取消子任务。",
-    namespace="diagnostic",
-    permission_level=1,
 )
 
 
-@register_tool(CANCEL_TASK_META)
 def cancel_task(task_id: str, runtime: ToolRuntime = None) -> Command:
     """取消子任务。
 
@@ -134,13 +128,11 @@ def cancel_task(task_id: str, runtime: ToolRuntime = None) -> Command:
 
 ADD_STEP_META: ToolMeta = ToolMeta(
     name="add_step",
+    handler="add_step",
     description="向当前进行中的子任务追加一个步骤。",
-    namespace="diagnostic",
-    permission_level=1,
 )
 
 
-@register_tool(ADD_STEP_META)
 def add_step(description: str, runtime: ToolRuntime = None) -> Command:
     """追加步骤到当前进行中的子任务。
 
@@ -170,13 +162,11 @@ def add_step(description: str, runtime: ToolRuntime = None) -> Command:
 
 COMPLETE_STEP_META: ToolMeta = ToolMeta(
     name="complete_step",
+    handler="complete_step",
     description="标记步骤为已完成并回填结论。",
-    namespace="diagnostic",
-    permission_level=1,
 )
 
 
-@register_tool(COMPLETE_STEP_META)
 def complete_step(step_id: str, conclusion: str, runtime: ToolRuntime = None) -> Command:
     """完成步骤。
 
@@ -207,13 +197,11 @@ def complete_step(step_id: str, conclusion: str, runtime: ToolRuntime = None) ->
 
 UPDATE_STEP_META: ToolMeta = ToolMeta(
     name="update_step",
+    handler="update_step",
     description="更新步骤描述。",
-    namespace="diagnostic",
-    permission_level=1,
 )
 
 
-@register_tool(UPDATE_STEP_META)
 def update_step(step_id: str, description: str, runtime: ToolRuntime = None) -> Command:
     """更新步骤描述。
 
@@ -243,13 +231,11 @@ def update_step(step_id: str, description: str, runtime: ToolRuntime = None) -> 
 
 CANCEL_STEP_META: ToolMeta = ToolMeta(
     name="cancel_step",
+    handler="cancel_step",
     description="取消步骤。",
-    namespace="diagnostic",
-    permission_level=1,
 )
 
 
-@register_tool(CANCEL_STEP_META)
 def cancel_step(step_id: str, runtime: ToolRuntime = None) -> Command:
     """取消步骤。
 

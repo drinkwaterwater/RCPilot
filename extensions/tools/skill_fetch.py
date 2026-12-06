@@ -1,18 +1,16 @@
-"""skill.fetch 工具：按需获取指定 Skill 的完整定义正文（渐进式披露 Level 1）。"""
+"""fetch_skill 工具：按需获取指定 Skill 的完整定义正文（渐进式披露 Level 1）。"""
 from __future__ import annotations
 
-from agent.harness.tools import ToolMeta, register_tool
+from agent.harness.tools import ToolMeta
 from agent.harness.skills import get_skill_manager
 
 TOOL_META: ToolMeta = ToolMeta(
-    name="skill.fetch",
+    name="fetch_skill",
+    handler="fetch_skill",
     description="按需获取指定技能（Skill）的完整定义正文，用于查看其详细使用说明。",
-    namespace="system",
-    permission_level=1,
 )
 
 
-@register_tool(TOOL_META)
 def fetch_skill(name: str) -> str:
     """调用 SkillManager 返回指定技能的完整正文。
 

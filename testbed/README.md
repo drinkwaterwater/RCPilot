@@ -10,7 +10,8 @@
 
 1. **检查开关**（仓库根目录 `config.yaml`）：
    - `debug_mode: true` —— 必须。开启后诊断过程记录 stats 轨迹（`data/stats/*.jsonl`），否则无法做轨迹比对验收。
-   - `testbed.enabled: true` —— 可选。开启后 Agent 注册 `query_testbed_metrics` 监控查询工具（模拟生产「查监控系统」）；关闭时 Agent 只能用 run_powershell 排查。
+
+   `query_testbed_metrics` 监控查询工具（模拟生产「查监控系统」）已注册。
 2. **起环境**：
 
    ```bash

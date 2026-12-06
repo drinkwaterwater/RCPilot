@@ -1,24 +1,22 @@
-"""memory.unstructured.save 工具：沉淀一条非结构化经验记忆到长期经验库。"""
+"""save_unstructured_memory 工具：沉淀一条非结构化经验记忆到长期经验库。"""
 from __future__ import annotations
 
-from agent.harness.tools import ToolMeta, register_tool
+from agent.harness.tools import ToolMeta
 from agent.harness.memory import get_memory_manager
 
 _VALID_TYPES: tuple[str, ...] = ("experience", "pattern", "lesson")
 
 TOOL_META: ToolMeta = ToolMeta(
-    name="memory.unstructured.save",
+    name="save_unstructured_memory",
+    handler="save_unstructured_memory",
     description=(
         "沉淀一条非结构化经验记忆到长期经验库，供后续语义检索复用。"
         "type 取值：experience 单次排查的实例经验（现象→证据→根因→处置）；"
         "pattern 多次实例归纳出的可复用判别模式；lesson 负向教训（误判纠偏与行为约束）。"
     ),
-    namespace="knowledge",
-    permission_level=1,
 )
 
 
-@register_tool(TOOL_META)
 def save_unstructured_memory(
     type: str,
     summary: str,
@@ -42,12 +40,12 @@ def save_unstructured_memory(
 
     memory_type: str = str(type)
     if memory_type not in _VALID_TYPES:
-        return f"memory.unstructured.save 失败: type 须为 {'/'.join(_VALID_TYPES)} 之一。"
+        return f"save_unstructured_memory 失败: type 须为 {'/'.join(_VALID_TYPES)} 之一。"
 
     summary_text: str = str(summary)
     content_text: str = str(content)
     if not summary_text and not content_text:
-        return "memory.unstructured.save 失败: summary 与 content 均为空。"
+        return "save_unstructured_memory 失败: summary 与 content 均为空。"
 
     scenarios_list: list[str] = (
         [str(s) for s in scenarios] if isinstance(scenarios, list) else []

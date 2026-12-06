@@ -5,20 +5,18 @@ from langchain_core.messages import ToolMessage
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 
-from agent.harness.tools import ToolMeta, register_tool
+from agent.harness.tools import ToolMeta
 from agent.state import Phase
 
 _VALID_PHASES: set[str] = {p.value for p in Phase}
 
 TOOL_META: ToolMeta = ToolMeta(
     name="transition_phase",
+    handler="transition_phase",
     description="切换到目标诊断阶段，驱动状态机流转。",
-    namespace="system",
-    permission_level=1,
 )
 
 
-@register_tool(TOOL_META)
 def transition_phase(phase: str, runtime: ToolRuntime) -> Command:
     """切换到目标诊断阶段。
 

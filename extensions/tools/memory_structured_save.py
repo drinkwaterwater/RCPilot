@@ -1,4 +1,4 @@
-"""memory.structured.save 工具：保存一条结构化确定性事实到会话记忆。"""
+"""save_structured_memory 工具：保存一条结构化确定性事实到会话记忆。"""
 from __future__ import annotations
 
 import uuid
@@ -8,18 +8,16 @@ from langchain_core.messages import ToolMessage
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 
-from agent.harness.tools import ToolMeta, register_tool
+from agent.harness.tools import ToolMeta
 from agent.state import StructuredMemoryEntry
 
 TOOL_META: ToolMeta = ToolMeta(
-    name="memory.structured.save",
+    name="save_structured_memory",
+    handler="save_structured_memory",
     description="保存一条结构化确定性事实（症状/指标/排除/约束/环境）到会话记忆，随上下文全量注入。",
-    namespace="knowledge",
-    permission_level=1,
 )
 
 
-@register_tool(TOOL_META)
 def save_structured_memory(
     category: str,
     key: str,

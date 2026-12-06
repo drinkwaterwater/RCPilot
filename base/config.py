@@ -47,6 +47,19 @@ def get_section(section: str) -> dict[str, Any]:
     return get_config().get(section) or {}
 
 
+def get_extension_disabled(kind: str) -> set[str]:
+    """读取 extensions.<kind>.disable 禁用名单。
+
+    Args:
+        kind: 扩展类别（tools / mcp / skills），对应 config.yaml extensions 下的子段。
+
+    Returns:
+        被禁用的扩展名集合；未配置时返回空集合。
+    """
+    section: dict[str, Any] = get_section("extensions").get(kind) or {}
+    return {str(name) for name in (section.get("disable") or [])}
+
+
 def resolve_path(path_str: str) -> Path:
     """将配置中的路径字符串解析为绝对路径（相对路径基于项目根目录）。
 

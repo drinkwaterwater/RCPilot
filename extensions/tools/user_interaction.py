@@ -5,22 +5,20 @@ from langchain_core.messages import ToolMessage
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 
-from agent.harness.tools import ToolMeta, register_tool
+from agent.harness.tools import ToolMeta
 
 TOOL_META: ToolMeta = ToolMeta(
     name="ask_user",
+    handler="ask_user",
     description=(
         "向用户追问以获取排查所需信息（故障现象、指标数据、日志、配置、操作约束等），"
         "适用于现象不清或证据不足时。可一次提出多个问题：questions 为问题列表，每项一个独立问题，"
         "用户将逐条回答且与问题按序一一对应。"
         "调用后本轮立即结束并等待用户回复，本轮不要再调用阶段切换或其他状态推进工具。"
     ),
-    namespace="system",
-    permission_level=1,
 )
 
 
-@register_tool(TOOL_META)
 def ask_user(questions: list[str], runtime: ToolRuntime = None) -> Command:
     """向用户追问并结束本轮。
 
