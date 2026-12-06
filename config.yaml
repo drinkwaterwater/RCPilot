@@ -1,4 +1,4 @@
-debug_mode: true                                     # 全局调试开关
+debug_mode: false                                     # 调试开关，记录 agent 执行轨迹
 
 base:
   log:
@@ -15,19 +15,40 @@ agent:
     - model: qwen4-max                                # 模型（列表第一个为默认缺省模型）
       base_url: https://dashscope.aliyuncs.com/compatible-mode/v1    # OpenAI 兼容端点
       api_key_env: API_KEY                            # 读取 API KEY 的环境变量名
+      timeout: 30                                     # HTTP 超时（秒）
+      max_retries: 1                                  # 最大重试次数
+    - model: qwen3.8-flash
+      base_url: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1    # 阿里云 Token Plan 订阅模型
+      api_key_env: TOKEN_PLAN_API_KEY
+      timeout: 30
+      max_retries: 1
+  graph:
+    recursion_limit: 1000                             # 主图单次运行的最大超步数，防诊断死循环
   local_model:
-    model_dir: E:\\models                             # 本地模型根目录，优先从本地加载，缺失则从魔塔社区下载
+    model_dir: D:\\ai-project\\models                 # 本地模型根目录，优先从本地加载，缺失则从魔塔社区下载
     embedding_model: BAAI/bge-large-zh-v1.5           # 启动时加载的本地嵌入模型（魔塔社区模型 id）
   context:
     messages:
-      max_recent_chars: 80000                         # 近期对话窗口字符上限，超出即触发早期消息压缩
+      max_recent_chars: 10000                         # 近期对话窗口字符上限，超出即滑动淘汰早期 AI/工具消息（用户消息钉住保留）
     memory:
       experience_collection: rcpilot_unstructured_memory   # 非结构化经验记忆的向量 collection 名
       similarity_merge_threshold: 0.9                 # 保存时相似度去重合并阈值（0-1）
       unstructured_search_top_k: 3                    # 组装上下文时非结构化记忆检索返回条数上限
-      unstructured_search_min_score: 0.7              # 检索命中的最低相似度（0-1），低于此值不注入上下文
+      unstructured_search_min_score: 0.5              # 检索命中的最低相似度（0-1），低于此值不注入上下文
   session:
-    sqlite_path: data/sessions.sqlite                 # 会话持久化 SQLite 文件路径（AsyncSqliteSaver 落盘，支持跨重启续跑）
-    history_file: data/cli_history                    # CLI 输入历史文件（prompt_toolkit 持久化上下键历史）
+    sqlite_path: data/sessions.sqlite                 # 会话持久化 SQLite 文件路径
+    history_file: data/cli_history                    # CLI 输入历史文件
   cli:
-    streaming: true                                   # 是否开启逐字流式输出（关闭则整段一次性打印）
+    streaming: true                                   # 是否开启逐字流式输出
+
+extensions:
+  tools:
+    disable:                                          # 不注册的工具名列表（ToolMeta.name）
+      - query_testbed_metrics
+      - run_powershell
+  mcp:
+    disable:                                          # 不接入的 MCP 服务名列表（McpServiceMeta.mcp_name）
+      - simple_rag
+  skills:
+    disable:                                          # 不注册的 Skill 名列表（SKILL.md front matter name）
+      - system_resource_probe
